@@ -10,6 +10,7 @@ export interface NativeMediaItem {
   year?: number;
   duration?: number; // seconds
   filePath?: string;
+  fileName?: string;
   contentUri?: string;
   dateAdded?: number; // ms
   artworkDataUrl?: string | null;
@@ -88,14 +89,20 @@ function mapNativeItemToTrack(item: NativeMediaItem): Track | null {
 
   if (!audioUrl) return null;
 
-  const fallbackMeta = rawPath
-    ? extractTrackMetaFromFilename(rawPath.split('/').pop() || 'Piste audio')
+  const fileName =
+    (item.fileName && item.fileName.trim()) ||
+    (rawPath ? rawPath.split('/').pop() || '' : '');
+
+  const fallbackMeta = fileName
+    ? extractTrackMetaFromFilename(fileName)
     : { title: 'Piste locale', artist: 'Artiste inconnu' };
 
-  const title =
+  const rawTitle =
     item.title && item.title.trim() && item.title !== '<unknown>'
       ? item.title.trim()
-      : fallbackMeta.title;
+      : '';
+  const isGenericTitle = /^(track\s*\d+|piste\s*\d+|audio|unknown|aud[-_]|recording)/i.test(rawTitle);
+  const title = rawTitle && !isGenericTitle ? rawTitle : fallbackMeta.title;
   const artist =
     item.artist && item.artist.trim() && item.artist !== '<unknown>'
       ? item.artist.trim()
@@ -123,6 +130,7 @@ function mapNativeItemToTrack(item: NativeMediaItem): Track | null {
     artworkUrl: item.artworkDataUrl ?? null,
     fallbackHue: hue,
     audioUrl,
+    ...(fileName ? { fileName } : {}),
     isLocalImport: true,
     favorite: false,
     playCount: 0,

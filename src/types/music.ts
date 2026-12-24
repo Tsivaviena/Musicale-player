@@ -59,6 +59,7 @@ export interface Track {
   artworkUrl: string | null;
   fallbackHue: number; // desaturated tonal fallback hue
   audioUrl?: string; // blob URL for user-imported tracks
+  fileName?: string; // original file name for smart metadata & lyrics matching
   isLocalImport?: boolean;
   favorite: boolean;
   playCount: number;

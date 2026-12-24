@@ -535,17 +535,17 @@ export default function App() {
       synced: true,
       lines,
       updatedAt: Date.now(),
-      providerLabel: `Repères hors ligne · ${lang}`,
+      providerLabel: `Créées hors ligne · ${lang}`,
     };
     setLyricsCache((prev) => ({ ...prev, [currentTrack.id]: nextData }));
-    showToast(`Repères rythmiques hors ligne (${lang})`);
+    showToast(`Paroles créées hors ligne (${lang})`);
   }, [currentTrack, showToast]);
 
   const handleSearchLyricsOnline = useCallback(
-    async (allowGenerate: boolean) => {
+    async (allowGenerate: boolean, customQuery?: string) => {
       if (!currentTrack) return;
       if (!isOnline) {
-        setLyricsError('Connexion indisponible. Utilisez les repères hors ligne ou un fichier .lrc.');
+        setLyricsError('Connexion indisponible. Utilisez la création hors ligne ou un fichier .lrc.');
         return;
       }
       setLyricsLoading(true);
@@ -555,6 +555,8 @@ export default function App() {
           title: currentTrack.title,
           artist: currentTrack.artist,
           album: currentTrack.album,
+          fileName: currentTrack.fileName,
+          customQuery,
           genre: currentTrack.genre,
           mood: currentTrack.mood,
           duration: currentTrack.duration,
@@ -564,9 +566,19 @@ export default function App() {
 
         if (!result || result.lines.length === 0) {
           setLyricsError(
-            'Aucune parole trouvée en ligne pour ce titre. Importez un fichier .lrc ou activez les repères hors ligne.'
+            'Aucune parole trouvée dans LRCLIB ni Lyrics.ovh. Essayez de modifier la recherche, cherchez sur Google ou collez les paroles.'
           );
           return;
+        }
+
+        if (result.resolvedArtworkUrl && settings.autoArtwork && !currentTrack.artworkUrl) {
+          setTracks((prev) =>
+            prev.map((t) =>
+              t.id === currentTrack.id && !t.artworkUrl
+                ? { ...t, artworkUrl: result.resolvedArtworkUrl ?? null }
+                : t
+            )
+          );
         }
 
         setLyricsCache((prev) => ({
@@ -593,7 +605,7 @@ export default function App() {
         setLyricsLoading(false);
       }
     },
-    [currentTrack, isOnline, showToast]
+    [currentTrack, isOnline, settings.autoArtwork, showToast]
   );
 
   // Silent one-shot background lyrics fetch for uncached tracks when online
@@ -611,6 +623,7 @@ export default function App() {
       title: currentTrack.title,
       artist: currentTrack.artist,
       album: currentTrack.album,
+      fileName: currentTrack.fileName,
       genre: currentTrack.genre,
       mood: currentTrack.mood,
       duration: currentTrack.duration,
@@ -618,6 +631,15 @@ export default function App() {
       allowServerAiFallback: false,
     }).then((result) => {
       if (cancelled || !result || result.lines.length === 0) return;
+      if (result.resolvedArtworkUrl && settings.autoArtwork && !currentTrack.artworkUrl) {
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === currentTrack.id && !t.artworkUrl
+              ? { ...t, artworkUrl: result.resolvedArtworkUrl ?? null }
+              : t
+          )
+        );
+      }
       setLyricsCache((prev) => {
         if (prev[currentTrack.id]) return prev;
         return {
@@ -637,7 +659,36 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, settings.lyricsEnabled, settings.lyricsMode, isOnline, lyricsCache]);
+  }, [currentTrack, settings.lyricsEnabled, settings.lyricsMode, settings.autoArtwork, isOnline, lyricsCache]);
+
+  const handlePasteLyrics = useCallback(
+    (rawText: string) => {
+      if (!currentTrack) return;
+      const parsed = parseLrc(rawText);
+      const lines =
+        parsed.length > 0
+          ? parsed
+          : normalizePlainLyrics(rawText, currentTrack.duration);
+      if (lines.length === 0) {
+        setLyricsError('Texte vide ou illisible.');
+        return;
+      }
+      setLyricsCache((prev) => ({
+        ...prev,
+        [currentTrack.id]: {
+          trackId: currentTrack.id,
+          source: 'imported',
+          synced: parsed.length > 0,
+          lines,
+          updatedAt: Date.now(),
+          providerLabel: parsed.length > 0 ? 'Paroles collées (LRC)' : 'Paroles collées',
+        },
+      }));
+      setLyricsError(null);
+      showToast('Paroles enregistrées hors ligne');
+    },
+    [currentTrack, showToast]
+  );
 
   const handleImportLrc = useCallback(
     async (file: File) => {
@@ -702,6 +753,7 @@ export default function App() {
           artworkUrl,
           fallbackHue: Math.floor(Math.random() * 360),
           audioUrl,
+          fileName: file.name,
           isLocalImport: true,
           favorite: false,
           playCount: 0,
@@ -1156,9 +1208,12 @@ export default function App() {
           }
           onToggleFavorite={handleToggleFavorite}
           onSelectTrack={(t) => handlePlayTrack(t)}
-          onSearchLyricsOnline={(allowGen) => void handleSearchLyricsOnline(allowGen)}
+          onSearchLyricsOnline={(allowGen, customQuery) =>
+            void handleSearchLyricsOnline(allowGen, customQuery)
+          }
           onGenerateLyricsOffline={handleGenerateLyricsOffline}
           onImportLrc={(f) => void handleImportLrc(f)}
+          onPasteLyrics={handlePasteLyrics}
           onUpdateSettings={handleUpdateSettings}
           onSetSleepTimer={(min) => {
             setSleepEndAt(min ? Date.now() + min * 60_000 : null);

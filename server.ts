@@ -97,7 +97,29 @@ async function fetchFromLrcLib(
       }
     }
   } catch {
-    return null;
+    // Fall through to secondary provider
+  }
+
+  // Fallback to lyrics.ovh when LRCLIB doesn't have the track
+  if (artist && title) {
+    try {
+      const ovhController = new AbortController();
+      const ovhTimer = setTimeout(() => ovhController.abort(), 5000);
+      const ovhRes = await fetch(
+        `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`,
+        { signal: ovhController.signal }
+      );
+      clearTimeout(ovhTimer);
+      if (ovhRes.ok) {
+        const ovhData = (await ovhRes.json()) as { lyrics?: string };
+        const text = ovhData.lyrics?.replace(/^paroles de la chanson[^\n]*\n+/i, '').trim();
+        if (text) {
+          return { plainLyrics: text, providerLabel: 'Lyrics.ovh' };
+        }
+      }
+    } catch {
+      return null;
+    }
   }
   return null;
 }

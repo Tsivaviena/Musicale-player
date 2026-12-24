@@ -378,11 +378,55 @@ function hashSeed(input: string): number {
   return Math.abs(h);
 }
 
+function seededPick<T>(arr: readonly T[], seed: number, offset: number): T {
+  const idx = Math.abs(Math.imul(seed ^ (offset * 2654435761), 1597334677)) % arr.length;
+  return arr[idx];
+}
+
+function buildUniquePool(primary: readonly string[], extra: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of [...primary, ...extra]) {
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+const FR_EXTRA_VERSE = [
+  'Les voix lointaines s’éloignent du tumulte',
+  'Un fil discret relie le son à la mémoire',
+  'Les secondes s’étirent en lignes régulières',
+  'La pièce entière retient son équilibre',
+  'Chaque mesure dessine un nouveau paysage',
+  'Le silence répond à la cadence du cœur',
+  'Rien ne déborde quand tout devient limpide',
+  'Les pensées posent leurs bagages pour un moment',
+];
+
+const FR_EXTRA_CHORUS = [
+  'Suis le mouvement jusqu’au dernier souffle',
+  'Cette mélodie éclaire ce qui reste calme',
+  'Garde cette clarté comme un repère sûr',
+  'On avance ensemble au pas du tempo',
+];
+
+const FR_PRECHORUS = [
+  'Et tout doucement l’air se met à vibrer',
+  'Un frisson discret annonce le refrain',
+  'La tension légère s’ouvre vers le haut',
+  'Tout se rassemble avant la prochaine mesure',
+];
+
 /**
  * Offline embedded lyric composer:
- * Detects the track's likely language/script automatically and aligns structural
- * rhythm-synced cues to the track's BPM bar structure and optional decoded RMS
- * energy envelope — working 100% offline for songs in any language.
+ * Detects the track's language/script automatically and composes original,
+ * non-repeating structured lyrics (Intro, Verse 1, Pre-chorus, Chorus, Verse 2,
+ * Bridge, Chorus, Outro) aligned to BPM bars and optional audio energy envelope.
+ * Runs 100% offline with zero network calls.
+ * (Honest note: creates original lyrics; does not transcribe sung audio.)
  */
 export function generateOfflineLyrics(
   track: Pick<Track, 'title' | 'artist' | 'album' | 'genre' | 'duration' | 'bpm' | 'mood'>,
@@ -391,8 +435,8 @@ export function generateOfflineLyrics(
   const bpm = Math.max(56, Math.min(180, track.bpm || 84));
   const duration = Math.max(30, track.duration || 180);
   const secondsPerBar = (60 / bpm) * 4;
-  const barsPerLine = bpm >= 100 ? 4 : 3;
-  const baseInterval = Math.max(6.5, Math.min(14, secondsPerBar * barsPerLine));
+  const barsPerLine = bpm >= 108 ? 4 : bpm >= 86 ? 3 : 2;
+  const baseInterval = Math.max(5.5, Math.min(12.5, secondsPerBar * barsPerLine));
 
   const lang = detectTrackLanguage(track);
   const frLexicon = MOOD_LEXICON[track.mood] ?? MOOD_LEXICON.calme;
@@ -400,55 +444,102 @@ export function generateOfflineLyrics(
   const sections = localized
     ? localized.sections
     : { intro: 'Intro', verse: 'Couplet', chorus: 'Refrain', bridge: 'Pont', outro: 'Outro' };
-  const seed = hashSeed(`${track.title}:${track.artist}:${track.genre}`);
+
+  const cleanTitle = track.title
+    .replace(/\.(mp3|flac|wav|m4a|ogg)$/i, '')
+    .replace(/[_]+/g, ' ')
+    .trim();
+  const shortTitle = cleanTitle.length > 0 && cleanTitle.length <= 32 ? cleanTitle : '';
+  const seed = hashSeed(`${cleanTitle}:${track.artist}:${track.genre}:${track.mood}:${Math.round(duration)}`);
+
+  const introPool = localized ? localized.intro : frLexicon.intro;
+  const versePool = localized
+    ? [...localized.verse, ...localized.bridge]
+    : buildUniquePool(frLexicon.verse, FR_EXTRA_VERSE);
+  const preChorusPool = localized ? localized.intro : FR_PRECHORUS;
+  const chorusPool = localized
+    ? localized.chorus
+    : buildUniquePool(frLexicon.chorus, FR_EXTRA_CHORUS);
+  const bridgePool = localized ? localized.bridge : frLexicon.bridge;
+  const outroPool = localized ? localized.outro : frLexicon.outro;
+
+  // Build deterministic 2-line chorus hook so repeated choruses feel like a real song
+  const chorusHook1 = seededPick(chorusPool, seed, 11);
+  const chorusHook2 =
+    chorusPool.find((l) => l !== chorusHook1) ?? seededPick(chorusPool, seed, 17);
+
+  const usedVerses = new Set<string>();
+  const takeFresh = (pool: readonly string[], offset: number): string => {
+    for (let i = 0; i < pool.length; i++) {
+      const candidate = pool[(Math.abs(seed + offset + i * 3)) % pool.length];
+      if (!usedVerses.has(candidate)) {
+        usedVerses.add(candidate);
+        return candidate;
+      }
+    }
+    return seededPick(pool, seed, offset);
+  };
+
+  // Canonical song blueprint scaled to track duration
+  type Block = { section?: string; text: string };
+  const blueprint: Block[] = [
+    { section: sections.intro, text: seededPick(introPool, seed, 1) },
+    ...(shortTitle && lang === 'fr'
+      ? [{ text: `Sous le nom de « ${shortTitle} », la mélodie commence` }]
+      : shortTitle && lang === 'en'
+      ? [{ text: `Inside "${shortTitle}", the first pulse unfolds` }]
+      : shortTitle && lang === 'mg'
+      ? [{ text: `Anatin’ny « ${shortTitle} », manomboka ny feon-kira` }]
+      : shortTitle && lang === 'es'
+      ? [{ text: `En « ${shortTitle} », se abre la primera nota` }]
+      : []),
+    { section: `${sections.verse} 1`, text: takeFresh(versePool, 2) },
+    { text: takeFresh(versePool, 5) },
+    { text: takeFresh(versePool, 8) },
+    { text: seededPick(preChorusPool, seed, 13) },
+    { section: sections.chorus, text: chorusHook1 },
+    { text: chorusHook2 },
+    { text: seededPick(chorusPool.filter((l) => l !== chorusHook1 && l !== chorusHook2).length ? chorusPool.filter((l) => l !== chorusHook1 && l !== chorusHook2) : chorusPool, seed, 19) },
+    { section: `${sections.verse} 2`, text: takeFresh(versePool, 23) },
+    { text: takeFresh(versePool, 27) },
+    { text: takeFresh(versePool, 31) },
+    { section: sections.bridge, text: seededPick(bridgePool, seed, 37) },
+    { text: bridgePool.find((l) => l !== seededPick(bridgePool, seed, 37)) ?? seededPick(introPool, seed, 41) },
+    { section: sections.chorus, text: chorusHook1 },
+    { text: chorusHook2 },
+    { section: sections.outro, text: seededPick(outroPool, seed, 47) },
+  ];
+
+  // Fit line count cleanly to the track's actual length
+  const idealCount = Math.max(6, Math.min(blueprint.length, Math.round((duration - 8) / baseInterval)));
+  const selected =
+    idealCount >= blueprint.length
+      ? blueprint
+      : [
+          ...blueprint.slice(0, Math.max(2, idealCount - 1)),
+          blueprint[blueprint.length - 1],
+        ];
 
   const lines: LyricLine[] = [];
-  let cursor = 0;
-  let step = 0;
-
-  const totalEstimated = Math.max(6, Math.min(22, Math.floor((duration - 8) / baseInterval)));
-
-  while (cursor < duration - 6 && step < totalEstimated) {
-    const progress = cursor / duration;
-    const envelopeIdx = energyEnvelope?.length
+  const totalPlayable = Math.max(20, duration - 8);
+  const stepWeights = selected.map((_, idx) => {
+    const progress = idx / Math.max(1, selected.length - 1);
+    const envIdx = energyEnvelope?.length
       ? Math.min(energyEnvelope.length - 1, Math.floor(progress * energyEnvelope.length))
       : -1;
-    const localEnergy = envelopeIdx >= 0 && energyEnvelope ? energyEnvelope[envelopeIdx] : 0.5;
+    const localEnergy = envIdx >= 0 && energyEnvelope ? energyEnvelope[envIdx] : 0.5;
+    return 1.08 - localEnergy * 0.24;
+  });
+  const totalWeight = stepWeights.reduce((acc, w) => acc + w, 0) || 1;
 
-    let section: string | undefined;
-    let pool: string[];
-
-    if (step === 0) {
-      section = sections.intro;
-      pool = localized ? localized.intro : frLexicon.intro;
-    } else if (progress >= 0.86 || step === totalEstimated - 1) {
-      section = sections.outro;
-      pool = localized ? localized.outro : frLexicon.outro;
-    } else if (progress >= 0.6 && progress < 0.75 && localEnergy < 0.65) {
-      if (lines[lines.length - 1]?.section !== sections.bridge) section = sections.bridge;
-      pool = localized ? localized.bridge : frLexicon.bridge;
-    } else if (localEnergy >= 0.56 || (progress >= 0.34 && progress < 0.58)) {
-      if (step % 4 === 0) section = sections.chorus;
-      pool = localized ? localized.chorus : frLexicon.chorus;
-    } else {
-      if (step === 2) section = sections.verse;
-      pool = localized ? localized.verse : frLexicon.verse;
-    }
-
-    let text = pool[(seed + step) % pool.length];
-    if (step === 1 && lang === 'fr' && track.title.length <= 28) {
-      text = `Comme « ${track.title} », la mélodie s’ouvre doucement`;
-    }
-
+  let cursor = 0;
+  for (let i = 0; i < selected.length; i++) {
     lines.push({
       time: Number(cursor.toFixed(2)),
-      text,
-      section,
+      text: selected[i].text,
+      ...(selected[i].section ? { section: selected[i].section } : {}),
     });
-
-    const energyFactor = 1.08 - localEnergy * 0.22;
-    cursor += baseInterval * energyFactor;
-    step++;
+    cursor += (stepWeights[i] / totalWeight) * totalPlayable;
   }
 
   return lines;

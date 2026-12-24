@@ -70,9 +70,10 @@ interface NowPlayingSheetProps {
   onCycleRepeat: () => void;
   onToggleFavorite: (id: string) => void;
   onSelectTrack: (track: Track) => void;
-  onSearchLyricsOnline: (allowGenerate: boolean) => void;
+  onSearchLyricsOnline: (allowGenerate: boolean, customQuery?: string) => void;
   onGenerateLyricsOffline: () => void;
   onImportLrc: (file: File) => void;
+  onPasteLyrics: (rawText: string) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSetSleepTimer: (minutes: number | null) => void;
   onOpenSettings: () => void;
@@ -115,6 +116,7 @@ export function NowPlayingSheet({
   onSearchLyricsOnline,
   onGenerateLyricsOffline,
   onImportLrc,
+  onPasteLyrics,
   onUpdateSettings,
   onSetSleepTimer,
   onOpenSettings,
@@ -726,6 +728,7 @@ export function NowPlayingSheet({
                         onSearchOnline={onSearchLyricsOnline}
                         onGenerateOffline={onGenerateLyricsOffline}
                         onImportLrc={onImportLrc}
+                        onPasteLyrics={onPasteLyrics}
                         onOpenSettings={() => {
                           onClose();
                           onOpenSettings();

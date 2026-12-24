@@ -102,6 +102,7 @@ public class TucanaMediaPlugin extends Plugin {
                 MediaStore.Audio.Media.YEAR,
                 MediaStore.Audio.Media.DURATION,
                 MediaStore.Audio.Media.DATE_ADDED,
+                MediaStore.Audio.Media.DISPLAY_NAME,
                 MediaStore.Audio.Media.DATA
             };
 
@@ -119,6 +120,7 @@ public class TucanaMediaPlugin extends Plugin {
                     int yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR);
                     int durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
                     int dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED);
+                    int displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
                     int dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA);
 
                     while (cursor.moveToNext()) {
@@ -127,6 +129,7 @@ public class TucanaMediaPlugin extends Plugin {
 
                         Uri trackUri = ContentUris.withAppendedId(collection, id);
                         long albumId = albumIdCol >= 0 ? cursor.getLong(albumIdCol) : -1L;
+                        String displayName = displayNameCol >= 0 ? cursor.getString(displayNameCol) : "";
                         String filePath = dataCol >= 0 ? cursor.getString(dataCol) : "";
 
                         String artworkDataUrl = null;
@@ -148,6 +151,7 @@ public class TucanaMediaPlugin extends Plugin {
                         obj.put("duration", durationCol >= 0 ? cursor.getLong(durationCol) / 1000.0 : 0.0);
                         obj.put("dateAdded", dateAddedCol >= 0 ? cursor.getLong(dateAddedCol) * 1000L : System.currentTimeMillis());
                         obj.put("filePath", filePath);
+                        obj.put("fileName", displayName != null ? displayName : "");
                         obj.put("contentUri", trackUri.toString());
                         if (artworkDataUrl != null) {
                             obj.put("artworkDataUrl", artworkDataUrl);

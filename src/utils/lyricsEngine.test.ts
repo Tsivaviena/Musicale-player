@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   computeEnergyEnvelopeFromBuffer,
   computeWordProgress,
+  detectTrackLanguage,
   findActiveLyricIndex,
   formatLrc,
   generateOfflineLyrics,
   parseLrc,
+  splitLyricTokens,
 } from './lyricsEngine';
 
 test('parseLrc parses standard timestamps and sorts out-of-order lines', () => {
@@ -59,7 +61,14 @@ test('computeWordProgress computes smooth word cursor inside line span', () => {
   assert.equal(mid.activeWordIndex, 2);
 });
 
-test('generateOfflineLyrics produces monotonic rhythm-aligned lines with sections', () => {
+test('detectTrackLanguage and splitLyricTokens handle multilingual tracks', () => {
+  assert.equal(detectTrackLanguage({ title: '夜に駆ける', artist: 'YOASOBI', album: '', genre: '' }), 'ja');
+  assert.equal(detectTrackLanguage({ title: 'Fitiavana', artist: 'Bodo', album: '', genre: '' }), 'mg');
+  assert.equal(detectTrackLanguage({ title: 'Night Rain', artist: 'Blue', album: '', genre: '' }), 'en');
+  assert.equal(splitLyricTokens('夜に駆ける').length, 5);
+});
+
+test('generateOfflineLyrics produces structured non-repeating song lyrics aligned to BPM', () => {
   const generated = generateOfflineLyrics(
     {
       title: 'Atelier Gris',
@@ -72,9 +81,10 @@ test('generateOfflineLyrics produces monotonic rhythm-aligned lines with section
     },
     computeEnergyEnvelopeFromBuffer(new Float32Array([0.1, 0.4, 0.9, 0.5, 0.2]), 16)
   );
-  assert.ok(generated.length >= 8);
+  assert.ok(generated.length >= 10);
   assert.equal(generated[0].section, 'Intro');
   assert.equal(generated[generated.length - 1].section, 'Outro');
+  assert.ok(generated.some((l) => l.text.includes('Atelier Gris')));
   for (let i = 1; i < generated.length; i++) {
     assert.ok(generated[i].time > generated[i - 1].time);
   }

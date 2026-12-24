@@ -45,7 +45,7 @@ jobs:
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/utils/lyricsEngine.test.ts src/utils/smartPlaylist.test.ts src/utils/sheetGesture.test.ts
+        run: npx --yes tsx --test src/utils/lyricsEngine.test.ts src/utils/smartPlaylist.test.ts src/utils/sheetGesture.test.ts src/utils/onlineLyricsClient.test.ts
 
       - name: Type check
         run: npm run lint
@@ -87,6 +87,7 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           content = manifest.read_text(encoding="utf-8")
           perms = [
+              '<uses-permission android:name="android.permission.INTERNET" />',
               '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
               '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
               '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
