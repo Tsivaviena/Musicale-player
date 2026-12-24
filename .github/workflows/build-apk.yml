@@ -107,11 +107,56 @@ jobs:
           manifest.write_text(content, encoding="utf-8")
           EOF
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package.json', '.github/workflows/build-apk.yml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'GRADLE' > ~/.gradle/init.d/maven-mirror.gradle
+          def googleMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+          gradle.allprojects { p ->
+              p.buildscript.repositories.all { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                          repo.url = p.uri(googleMirror)
+                      }
+                  }
+              }
+              p.repositories.all { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                          repo.url = p.uri(googleMirror)
+                      }
+                  }
+              }
+          }
+          GRADLE
+
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt ${attempt}/3"
+            if ./gradlew assembleDebug --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Transient download error detected, retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Rename APK artifact
         run: cp android/app/build/outputs/apk/debug/app-debug.apk TucanaMusic-debug.apk
