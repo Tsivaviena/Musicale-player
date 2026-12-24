@@ -1,0 +1,13 @@
+android_app_import {
+    name: "TucanaMusic",
+    apk: "TucanaMusic.apk",
+    presigned: true,
+    preprocessed: true,
+    privileged: true,
+    product_specific: true,
+    overrides: [
+        "Music",
+        "Eleven",
+        "Twelve",
+    ],
+}

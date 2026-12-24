@@ -1,0 +1,6 @@
+{
+  "name": "Tucana Music",
+  "description": "Lecteur audio système moderne et épuré pour Tucana avec paroles dynamiques hors ligne et en ligne, playlists intelligentes, îlot dynamique et configuration APK prête pour GitHub Actions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

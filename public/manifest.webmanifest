@@ -1,0 +1,28 @@
+{
+  "id": "/",
+  "name": "Tucana Music",
+  "short_name": "Tucana",
+  "description": "Lecteur audio système fluide pour Tucana avec paroles dynamiques hors ligne et en ligne et playlists intelligentes.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f4f1",
+  "theme_color": "#161614",
+  "lang": "fr",
+  "categories": ["music", "audio", "entertainment"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

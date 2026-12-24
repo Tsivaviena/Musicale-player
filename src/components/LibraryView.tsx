@@ -1,0 +1,269 @@
+import { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { ArrowDownUp, Heart, ListPlus, Plus, Search, X } from 'lucide-react';
+import type { AudioMetrics, Playlist, SortField, Track } from '../types/music';
+import { formatDuration, sortTracks } from '../utils/smartPlaylist';
+import { ArtworkCover } from './ArtworkCover';
+import { WaveformBars } from './WaveformBars';
+
+interface LibraryViewProps {
+  tracks: Track[];
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  metrics: AudioMetrics;
+  customPlaylists: Playlist[];
+  onPlayTrack: (track: Track, queue?: Track[]) => void;
+  onTogglePlay: () => void;
+  onToggleFavorite: (id: string) => void;
+  onAddTrackToPlaylist: (playlistId: string, trackId: string) => void;
+  onImportAudio: () => void;
+}
+
+const SORT_LABELS: Array<{ id: SortField; label: string }> = [
+  { id: 'recent', label: 'Récents' },
+  { id: 'title', label: 'Titre' },
+  { id: 'artist', label: 'Artiste' },
+  { id: 'plays', label: 'Écoutes' },
+  { id: 'duration', label: 'Durée' },
+];
+
+export function LibraryView({
+  tracks,
+  currentTrack,
+  isPlaying,
+  metrics,
+  customPlaylists,
+  onPlayTrack,
+  onTogglePlay,
+  onToggleFavorite,
+  onAddTrackToPlaylist,
+  onImportAudio,
+}: LibraryViewProps) {
+  const [query, setQuery] = useState('');
+  const [sortField, setSortField] = useState<SortField>('recent');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [menuTrackId, setMenuTrackId] = useState<string | null>(null);
+
+  const visibleTracks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? tracks.filter((t) =>
+          `${t.title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase().includes(q)
+        )
+      : tracks;
+    return sortTracks(filtered, sortField, sortDir);
+  }, [tracks, query, sortField, sortDir]);
+
+  const handleSortClick = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir(field === 'title' || field === 'artist' ? 'asc' : 'desc');
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+            Bibliothèque
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            {tracks.length} pistes locales et synchronisées
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onImportAudio}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-medium bg-[var(--ink-control)] text-[var(--ink-control-text)] hover:opacity-90 transition-opacity cursor-pointer self-start sm:self-auto whitespace-nowrap"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Importer des fichiers
+        </button>
+      </div>
+
+      {/* Search + sort toolbar */}
+      <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Search
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Rechercher un titre, artiste ou album"
+            aria-label="Rechercher dans la bibliothèque"
+            className="w-full pl-10 pr-9 py-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-strong)]"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Effacer la recherche"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">
+          <ArrowDownUp className="h-3.5 w-3.5 text-[var(--text-muted)] mr-1 shrink-0" aria-hidden="true" />
+          {SORT_LABELS.map((item) => {
+            const active = sortField === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSortClick(item.id)}
+                className={`relative px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="library-sort-active"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Track table list */}
+      {visibleTracks.length === 0 ? (
+        <div className="py-16 text-center rounded-2xl border border-dashed border-[var(--border-strong)]">
+          <p className="text-sm font-medium text-[var(--text-primary)]">
+            Aucune piste ne correspond à « {query} »
+          </p>
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            className="mt-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
+          >
+            Réinitialiser la recherche
+          </button>
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
+          {visibleTracks.map((track) => {
+            const isCurrent = currentTrack?.id === track.id;
+            return (
+              <div
+                key={track.id}
+                className={`relative flex items-center gap-3.5 py-3 px-2 -mx-2 rounded-xl transition-colors ${
+                  isCurrent ? 'bg-[var(--bg-surface)]' : 'hover:bg-[var(--bg-surface)]/75'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    isCurrent ? onTogglePlay() : onPlayTrack(track, visibleTracks)
+                  }
+                  className="flex items-center gap-3.5 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  <ArtworkCover
+                    src={track.artworkUrl}
+                    alt={track.title}
+                    fallbackHue={track.fallbackHue}
+                    roundedClass="rounded-xl"
+                    className="w-12 h-12"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                      {track.title}
+                    </p>
+                    <p className="text-[12.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                      {track.artist} · {track.album}
+                    </p>
+                  </div>
+                </button>
+
+                <div className="hidden md:flex items-center gap-6 text-[12px] text-[var(--text-muted)] shrink-0">
+                  <span className="w-28 truncate">{track.genre}</span>
+                  <span className="font-mono tabular-nums w-14 text-right">
+                    {track.bpm} BPM
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {isCurrent && (
+                    <WaveformBars
+                      bars={metrics.bars}
+                      count={4}
+                      isPlaying={isPlaying}
+                      className="h-3.5 gap-[2px] text-[var(--text-primary)] mr-1"
+                    />
+                  )}
+                  <span className="hidden sm:inline text-[12px] font-mono tabular-nums text-[var(--text-muted)] w-10 text-right mr-1">
+                    {formatDuration(track.duration)}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(track.id)}
+                    aria-label={
+                      track.favorite
+                        ? `Retirer ${track.title} des favoris`
+                        : `Ajouter ${track.title} aux favoris`
+                    }
+                    className="h-10 w-10 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Heart
+                      className={`h-4 w-4 ${
+                        track.favorite ? 'fill-current text-[var(--text-primary)]' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {customPlaylists.length > 0 && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMenuTrackId((prev) => (prev === track.id ? null : track.id))
+                        }
+                        aria-label={`Ajouter ${track.title} à une playlist`}
+                        className="h-10 w-10 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <ListPlus className="h-4 w-4" />
+                      </button>
+
+                      {menuTrackId === track.id && (
+                        <div className="absolute right-0 mt-1 w-48 py-1.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_14px_34px_rgba(0,0,0,0.14)] z-20">
+                          {customPlaylists.map((pl) => (
+                            <button
+                              key={pl.id}
+                              type="button"
+                              onClick={() => {
+                                onAddTrackToPlaylist(pl.id, track.id);
+                                setMenuTrackId(null);
+                              }}
+                              className="w-full px-3.5 py-2 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] truncate cursor-pointer"
+                            >
+                              {pl.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

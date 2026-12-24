@@ -1,0 +1,14 @@
+{
+  "appId": "com.tucana.music",
+  "appName": "Tucana Music",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "backgroundColor": "#0e0f10"
+  }
+}
