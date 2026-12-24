@@ -1,4 +1,5 @@
-import type { Track, TrackMood } from '../types/music';
+import type { LyricsData, Track, TrackMood } from '../types/music';
+import { normalizePlainLyrics, parseLrc } from './lyricsEngine';
 import { extractTrackMetaFromFilename } from './smartPlaylist';
 
 export interface NativeMediaItem {
@@ -12,6 +13,8 @@ export interface NativeMediaItem {
   contentUri?: string;
   dateAdded?: number; // ms
   artworkDataUrl?: string | null;
+  embeddedLyrics?: string | null;
+  embeddedLyricsSource?: string | null;
 }
 
 interface TucanaMediaPluginBridge {
@@ -97,10 +100,11 @@ function mapNativeItemToTrack(item: NativeMediaItem): Track | null {
     item.artist && item.artist.trim() && item.artist !== '<unknown>'
       ? item.artist.trim()
       : fallbackMeta.artist;
-  const album =
+  const rawAlbum =
     item.album && item.album.trim() && item.album !== '<unknown>'
       ? item.album.trim()
       : 'Bibliothèque locale';
+  const album = /^music$/i.test(rawAlbum) ? 'Bibliothèque locale' : rawAlbum;
   const duration = Math.max(10, Math.round(item.duration || 180));
   const seed = `${title}-${artist}-${item.id}`;
   const hue = stableHueFromString(seed);
@@ -131,32 +135,56 @@ function mapNativeItemToTrack(item: NativeMediaItem): Track | null {
 export async function scanDeviceAudioLibrary(requestPermission: boolean): Promise<{
   status: ScanStatus;
   tracks: Track[];
+  embeddedLyricsMap: Record<string, LyricsData>;
 }> {
   const cap = getCapacitor();
   const plugin = cap?.Plugins?.TucanaMedia;
   if (!cap?.isNativePlatform?.() || !plugin) {
-    return { status: 'web-mode', tracks: [] };
+    return { status: 'web-mode', tracks: [], embeddedLyricsMap: {} };
   }
 
   try {
     if (requestPermission) {
       const perm = await plugin.requestMediaPermission();
       if (!perm.granted) {
-        return { status: 'permission-required', tracks: [] };
+        return { status: 'permission-required', tracks: [], embeddedLyricsMap: {} };
       }
     }
 
     const result = await plugin.scanAudioFiles();
     if (result.granted === false) {
-      return { status: 'permission-required', tracks: [] };
+      return { status: 'permission-required', tracks: [], embeddedLyricsMap: {} };
     }
 
-    const tracks = (result.tracks || [])
-      .map(mapNativeItemToTrack)
-      .filter((t): t is Track => Boolean(t));
+    const tracks: Track[] = [];
+    const embeddedLyricsMap: Record<string, LyricsData> = {};
 
-    return { status: 'ready', tracks };
+    for (const item of result.tracks || []) {
+      const mapped = mapNativeItemToTrack(item);
+      if (!mapped) continue;
+      tracks.push(mapped);
+
+      if (item.embeddedLyrics && item.embeddedLyrics.trim()) {
+        const parsed = parseLrc(item.embeddedLyrics);
+        const lines =
+          parsed.length > 0
+            ? parsed
+            : normalizePlainLyrics(item.embeddedLyrics, mapped.duration);
+        if (lines.length > 0) {
+          embeddedLyricsMap[mapped.id] = {
+            trackId: mapped.id,
+            source: 'imported',
+            synced: parsed.length > 0,
+            lines,
+            updatedAt: Date.now(),
+            providerLabel: item.embeddedLyricsSource || 'Paroles locales',
+          };
+        }
+      }
+    }
+
+    return { status: 'ready', tracks, embeddedLyricsMap };
   } catch {
-    return { status: 'permission-required', tracks: [] };
+    return { status: 'permission-required', tracks: [], embeddedLyricsMap: {} };
   }
 }

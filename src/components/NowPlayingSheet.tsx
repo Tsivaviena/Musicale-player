@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Timer,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -162,11 +163,13 @@ export function NowPlayingSheet({
     return computeSheetVisuals(y, vh).backdropOpacity;
   });
 
-  // Reset drag offset cleanly whenever the sheet opens
+  // Reset drag offset & transient audio menu cleanly whenever the sheet toggles
   useEffect(() => {
     if (open) {
       dismissedByGestureRef.current = false;
       dragY.set(0);
+    } else {
+      setShowAudioMenu(false);
     }
   }, [open, dragY]);
 
@@ -182,11 +185,17 @@ export function NowPlayingSheet({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && open) onClose();
+      if (e.key === 'Escape' && open) {
+        if (showAudioMenu) {
+          setShowAudioMenu(false);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, showAudioMenu, onClose]);
 
   const finishDrag = useCallback(() => {
     const st = dragStateRef.current;
@@ -420,101 +429,27 @@ export function NowPlayingSheet({
                   En lecture
                 </p>
                 <p className="text-[13px] font-medium text-[var(--text-primary)] truncate max-w-[200px] md:max-w-[340px]">
-                  {track.album}
+                  {track.album && !/^music$/i.test(track.album.trim())
+                    ? track.album
+                    : 'Bibliothèque locale'}
                 </p>
               </div>
 
               <div className="relative" data-no-sheet-drag="true">
-              <button
-                type="button"
-                onClick={() => setShowAudioMenu((s) => !s)}
-                aria-label="Options audio et minuterie"
-                className="h-11 w-11 -mr-2 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
-              >
-                <SlidersHorizontal className="h-4.5 w-4.5" />
-              </button>
-
-              <AnimatePresence>
-                {showAudioMenu && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                    transition={{ duration: 0.16 }}
-                    className="absolute right-0 mt-2 w-72 p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_18px_48px_rgba(0,0,0,0.14)] z-30"
-                  >
-                    <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
-                      Profil acoustique
-                    </p>
-                    <div className="grid grid-cols-3 gap-1.5 mb-4">
-                      {EQ_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => onUpdateSettings({ audioProfile: opt.id })}
-                          className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            settings.audioProfile === opt.id
-                              ? 'bg-[var(--ink-control)] text-[var(--ink-control-text)]'
-                              : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
-                      Vitesse de lecture
-                    </p>
-                    <div className="grid grid-cols-4 gap-1.5 mb-4">
-                      {[0.85, 1, 1.15, 1.25].map((rate) => (
-                        <button
-                          key={rate}
-                          type="button"
-                          onClick={() => onUpdateSettings({ playbackRate: rate })}
-                          className={`py-1.5 rounded-lg text-xs font-mono tabular-nums transition-colors cursor-pointer ${
-                            settings.playbackRate === rate
-                              ? 'bg-[var(--ink-control)] text-[var(--ink-control-text)]'
-                              : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {rate}×
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
-                        <Timer className="h-3.5 w-3.5" />
-                        Minuterie de veille
-                      </span>
-                      {sleepMinutesLeft !== null && (
-                        <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                          {sleepMinutesLeft} min
-                        </span>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[null, 15, 30, 60].map((min) => (
-                        <button
-                          key={String(min)}
-                          type="button"
-                          onClick={() => onSetSleepTimer(min)}
-                          className={`py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            (min === null && sleepMinutesLeft === null) ||
-                            sleepMinutesLeft === min
-                              ? 'bg-[var(--ink-control)] text-[var(--ink-control-text)]'
-                              : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {min === null ? 'Off' : `${min}m`}
-                        </button>
-                      ))}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAudioMenu((s) => !s)}
+                  aria-label="Options audio et minuterie"
+                  aria-expanded={showAudioMenu}
+                  className={`h-11 w-11 -mr-2 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                    showAudioMenu
+                      ? 'bg-[var(--bg-surface-muted)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-4.5 w-4.5" />
+                </button>
+              </div>
           </header>
 
           {/* Mobile pane switcher */}
@@ -833,7 +768,10 @@ export function NowPlayingSheet({
                                   {item.title}
                                 </p>
                                 <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                                  {item.artist} · {item.album}
+                                  {item.artist} ·{' '}
+                                  {item.album && !/^music$/i.test(item.album.trim())
+                                    ? item.album
+                                    : 'Bibliothèque locale'}
                                 </p>
                               </div>
                               {isCurrent ? (
@@ -858,6 +796,121 @@ export function NowPlayingSheet({
               </div>
             </div>
           </div>
+
+          {/* Top-level audio options overlay so it always floats cleanly above tabs & lyrics */}
+          <AnimatePresence>
+            {showAudioMenu && (
+              <motion.div
+                key="audio-menu-overlay"
+                data-no-sheet-drag="true"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 z-50 flex items-end sm:items-start sm:justify-end sm:pt-[max(4.25rem,env(safe-area-inset-top))] sm:pr-6"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Options audio et minuterie"
+              >
+                <button
+                  type="button"
+                  aria-label="Fermer les options audio"
+                  onClick={() => setShowAudioMenu(false)}
+                  className="absolute inset-0 bg-black/35 dark:bg-black/55 cursor-pointer"
+                />
+                <motion.div
+                  initial={{ opacity: 0, y: 24, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 18, scale: 0.97 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="relative z-10 w-full sm:w-80 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-5 rounded-t-[28px] sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_20px_56px_rgba(0,0,0,0.22)]"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <p className="text-[14px] font-semibold text-[var(--text-primary)]">
+                      Audio et minuterie
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowAudioMenu(false)}
+                      aria-label="Fermer"
+                      className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
+                    Profil acoustique
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5 mb-4">
+                    {EQ_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ audioProfile: opt.id })}
+                        className={`py-2 px-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          settings.audioProfile === opt.id
+                            ? 'bg-[var(--ink-control)] text-[var(--ink-control-text)]'
+                            : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <p className="text-xs font-medium text-[var(--text-secondary)] mb-2">
+                    Vitesse de lecture
+                  </p>
+                  <div className="grid grid-cols-4 gap-1.5 mb-4">
+                    {[0.85, 1, 1.15, 1.25].map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => onUpdateSettings({ playbackRate: rate })}
+                        className={`py-2 rounded-xl text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                          settings.playbackRate === rate
+                            ? 'bg-[var(--ink-control)] text-[var(--ink-control-text)]'
+                            : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {rate}×
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
+                      <Timer className="h-3.5 w-3.5" />
+                      Minuterie de veille
+                    </span>
+                    {sleepMinutesLeft !== null && (
+                      <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                        {sleepMinutesLeft} min
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[null, 15, 30, 60].map((min) => (
+                      <button
+                        key={String(min)}
+                        type="button"
+                        onClick={() => onSetSleepTimer(min)}
+                        className={`py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          (min === null && sleepMinutesLeft === null) ||
+                          sleepMinutesLeft === min
+                            ? 'bg-[var(--ink-control)] text-[var(--ink-control-text)]'
+                            : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {min === null ? 'Off' : `${min}m`}
+                      </button>
+                    ))}
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
             </motion.div>
           </motion.div>
         </motion.div>

@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDownUp, FolderOpen, Heart, ListPlus, RefreshCw, Search, X } from 'lucide-react';
 import type { AudioMetrics, Playlist, SortField, Track } from '../types/music';
 import type { ScanStatus } from '../utils/localMediaScanner';
@@ -50,6 +50,11 @@ export const LibraryView = memo(function LibraryView({
   const [sortField, setSortField] = useState<SortField>('recent');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [menuTrackId, setMenuTrackId] = useState<string | null>(null);
+
+  const menuTrack = useMemo(
+    () => (menuTrackId ? tracks.find((t) => t.id === menuTrackId) ?? null : null),
+    [menuTrackId, tracks]
+  );
 
   const visibleTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -209,6 +214,7 @@ export const LibraryView = memo(function LibraryView({
             return (
               <div
                 key={track.id}
+                style={{ contain: 'layout style' }}
                 className={`relative flex items-center gap-3.5 py-3 px-2 -mx-2 rounded-xl transition-colors ${
                   isCurrent ? 'bg-[var(--bg-surface)]' : 'hover:bg-[var(--bg-surface)]/75'
                 }`}
@@ -275,36 +281,14 @@ export const LibraryView = memo(function LibraryView({
                   </button>
 
                   {customPlaylists.length > 0 && (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMenuTrackId((prev) => (prev === track.id ? null : track.id))
-                        }
-                        aria-label={`Ajouter ${track.title} à une playlist`}
-                        className="h-10 w-10 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <ListPlus className="h-4 w-4" />
-                      </button>
-
-                      {menuTrackId === track.id && (
-                        <div className="absolute right-0 mt-1 w-48 py-1.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_14px_34px_rgba(0,0,0,0.14)] z-20">
-                          {customPlaylists.map((pl) => (
-                            <button
-                              key={pl.id}
-                              type="button"
-                              onClick={() => {
-                                onAddTrackToPlaylist(pl.id, track.id);
-                                setMenuTrackId(null);
-                              }}
-                              className="w-full px-3.5 py-2 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] truncate cursor-pointer"
-                            >
-                              {pl.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMenuTrackId(track.id)}
+                      aria-label={`Ajouter ${track.title} à une playlist`}
+                      className="h-10 w-10 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <ListPlus className="h-4 w-4" />
+                    </button>
                   )}
                 </div>
               </div>
@@ -312,6 +296,71 @@ export const LibraryView = memo(function LibraryView({
           })}
         </div>
       )}
+
+      {/* Top-level playlist picker sheet so it never clips behind the floating dock */}
+      <AnimatePresence>
+        {menuTrack && (
+          <motion.div
+            key="library-playlist-picker"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Ajouter ${menuTrack.title} à une playlist`}
+          >
+            <button
+              type="button"
+              aria-label="Fermer"
+              onClick={() => setMenuTrackId(null)}
+              className="absolute inset-0 bg-black/35 dark:bg-black/55 cursor-pointer"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              className="relative z-10 w-full sm:max-w-sm p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-5 rounded-t-[28px] sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_20px_56px_rgba(0,0,0,0.22)]"
+            >
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Ajouter à une playlist
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                    {menuTrack.title} · {menuTrack.artist}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMenuTrackId(null)}
+                  aria-label="Fermer"
+                  className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex flex-col gap-1 max-h-64 overflow-y-auto soft-scroll">
+                {customPlaylists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => {
+                      onAddTrackToPlaylist(pl.id, menuTrack.id);
+                      setMenuTrackId(null);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl text-left text-[13.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors truncate cursor-pointer"
+                  >
+                    {pl.name}
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 });

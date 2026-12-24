@@ -22,13 +22,18 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
  * Native Capacitor plugin for Tucana Music:
  * Automatically detects all audio files stored on the Android device via MediaStore
- * (internal storage, Music, Download, SD card) without requiring manual file import.
+ * (internal storage, Music, Download, SD card), plus local .lrc sidecar files and
+ * embedded ID3v2 USLT lyrics tags in any language completely offline.
  */
 @CapacitorPlugin(
     name = "TucanaMedia",
@@ -122,6 +127,7 @@ public class TucanaMediaPlugin extends Plugin {
 
                         Uri trackUri = ContentUris.withAppendedId(collection, id);
                         long albumId = albumIdCol >= 0 ? cursor.getLong(albumIdCol) : -1L;
+                        String filePath = dataCol >= 0 ? cursor.getString(dataCol) : "";
 
                         String artworkDataUrl = null;
                         if (albumId > 0) {
@@ -141,11 +147,26 @@ public class TucanaMediaPlugin extends Plugin {
                         obj.put("year", yearCol >= 0 ? cursor.getInt(yearCol) : 0);
                         obj.put("duration", durationCol >= 0 ? cursor.getLong(durationCol) / 1000.0 : 0.0);
                         obj.put("dateAdded", dateAddedCol >= 0 ? cursor.getLong(dateAddedCol) * 1000L : System.currentTimeMillis());
-                        obj.put("filePath", dataCol >= 0 ? cursor.getString(dataCol) : "");
+                        obj.put("filePath", filePath);
                         obj.put("contentUri", trackUri.toString());
                         if (artworkDataUrl != null) {
                             obj.put("artworkDataUrl", artworkDataUrl);
                         }
+
+                        if (filePath != null && !filePath.isEmpty()) {
+                            String sidecar = readSidecarLrc(filePath);
+                            if (sidecar != null && !sidecar.trim().isEmpty()) {
+                                obj.put("embeddedLyrics", sidecar);
+                                obj.put("embeddedLyricsSource", "Fichier LRC local");
+                            } else if (filePath.toLowerCase().endsWith(".mp3")) {
+                                String uslt = readId3v2Uslt(filePath);
+                                if (uslt != null && !uslt.trim().isEmpty()) {
+                                    obj.put("embeddedLyrics", uslt);
+                                    obj.put("embeddedLyricsSource", "Tag audio intégré");
+                                }
+                            }
+                        }
+
                         tracks.put(obj);
                     }
                 }
@@ -159,6 +180,113 @@ public class TucanaMediaPlugin extends Plugin {
             result.put("tracks", tracks);
             call.resolve(result);
         }).start();
+    }
+
+    private String readSidecarLrc(String audioPath) {
+        try {
+            File audioFile = new File(audioPath);
+            File parent = audioFile.getParentFile();
+            if (parent == null) return null;
+            String name = audioFile.getName();
+            int dot = name.lastIndexOf('.');
+            String base = dot > 0 ? name.substring(0, dot) : name;
+
+            File[] candidates = new File[] {
+                new File(parent, base + ".lrc"),
+                new File(new File(parent, "Lyrics"), base + ".lrc"),
+                new File(new File(parent, "lyrics"), base + ".lrc")
+            };
+            for (File f : candidates) {
+                if (f.exists() && f.isFile() && f.length() > 0 && f.length() < 262144) {
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        byte[] buf = new byte[(int) f.length()];
+                        int read = fis.read(buf);
+                        if (read > 0) {
+                            return new String(buf, 0, read, StandardCharsets.UTF_8);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private String readId3v2Uslt(String mp3Path) {
+        try (FileInputStream fis = new FileInputStream(mp3Path)) {
+            byte[] header = new byte[10];
+            if (fis.read(header) < 10) return null;
+            if (header[0] != 'I' || header[1] != 'D' || header[2] != '3') return null;
+
+            int version = header[3] & 0xFF;
+            if (version < 3 || version > 4) return null;
+
+            int tagSize = ((header[6] & 0x7F) << 21)
+                | ((header[7] & 0x7F) << 14)
+                | ((header[8] & 0x7F) << 7)
+                | (header[9] & 0x7F);
+            int maxRead = Math.min(tagSize, 524288);
+            byte[] data = new byte[maxRead];
+            int total = 0;
+            while (total < maxRead) {
+                int r = fis.read(data, total, maxRead - total);
+                if (r <= 0) break;
+                total += r;
+            }
+
+            int pos = 0;
+            while (pos + 10 <= total) {
+                if (data[pos] == 0) break;
+                String frameId = new String(data, pos, 4, StandardCharsets.ISO_8859_1);
+                int frameSize = (version == 4)
+                    ? (((data[pos + 4] & 0x7F) << 21)
+                        | ((data[pos + 5] & 0x7F) << 14)
+                        | ((data[pos + 6] & 0x7F) << 7)
+                        | (data[pos + 7] & 0x7F))
+                    : (((data[pos + 4] & 0xFF) << 24)
+                        | ((data[pos + 5] & 0xFF) << 16)
+                        | ((data[pos + 6] & 0xFF) << 8)
+                        | (data[pos + 7] & 0xFF));
+
+                pos += 10;
+                if (frameSize <= 0 || pos + frameSize > total) break;
+
+                if ("USLT".equals(frameId) && frameSize > 5) {
+                    int encoding = data[pos] & 0xFF;
+                    Charset charset = encoding == 1
+                        ? StandardCharsets.UTF_16
+                        : encoding == 2
+                        ? StandardCharsets.UTF_16BE
+                        : encoding == 3
+                        ? StandardCharsets.UTF_8
+                        : StandardCharsets.ISO_8859_1;
+
+                    int textStart = pos + 4; // skip encoding + 3-byte language code
+                    if (encoding == 1 || encoding == 2) {
+                        while (textStart + 1 < pos + frameSize) {
+                            if (data[textStart] == 0 && data[textStart + 1] == 0) {
+                                textStart += 2;
+                                break;
+                            }
+                            textStart += 2;
+                        }
+                    } else {
+                        while (textStart < pos + frameSize && data[textStart] != 0) {
+                            textStart++;
+                        }
+                        if (textStart < pos + frameSize) textStart++;
+                    }
+
+                    int textLen = (pos + frameSize) - textStart;
+                    if (textLen > 0) {
+                        return new String(data, textStart, textLen, charset).trim();
+                    }
+                }
+                pos += frameSize;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private String loadArtworkDataUrl(ContentResolver resolver, Uri trackUri) {

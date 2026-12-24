@@ -1,8 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { FileText, RefreshCw, Upload, Wifi, WifiOff } from 'lucide-react';
 import type { AudioMetrics, LyricsData, LyricsMode, RhythmIntensity, Track } from '../types/music';
-import { computeWordProgress, findActiveLyricIndex } from '../utils/lyricsEngine';
+import {
+  computeWordProgress,
+  findActiveLyricIndex,
+  splitLyricTokens,
+} from '../utils/lyricsEngine';
 
 interface LyricsViewProps {
   track: Track;
@@ -29,7 +33,7 @@ const INTENSITY_FACTOR: Record<RhythmIntensity, number> = {
   expressive: 1.6,
 };
 
-export function LyricsView({
+export const LyricsView = memo(function LyricsView({
   track,
   lyrics,
   lyricsEnabled,
@@ -92,48 +96,29 @@ export function LyricsView({
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* Subtle lyrics toolbar */}
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)] shrink-0 flex-wrap">
-        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] min-w-0">
-          {isOnline ? (
-            <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span className="truncate">
-            {lyrics?.providerLabel
-              ? lyrics.providerLabel
-              : lyricsMode === 'offline'
-              ? 'Mode hors ligne'
-              : 'Aucune parole en mémoire'}
-          </span>
-        </div>
+      {/* Clean lyrics toolbar — stays readable and crisp on narrow Android viewports */}
+      <div className="flex flex-col gap-2 pb-3 border-b border-[var(--border-subtle)] shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] min-w-0">
+            {isOnline ? (
+              <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span className="truncate">
+              {lyrics?.providerLabel
+                ? lyrics.providerLabel
+                : lyricsMode === 'offline'
+                ? 'Mode hors ligne'
+                : 'Aucune parole en mémoire'}
+            </span>
+          </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {isOnline && lyricsMode !== 'offline' && (
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => onSearchOnline(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              Rechercher
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={onGenerateOffline}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-          >
-            Créer hors ligne
-          </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-label="Importer un fichier LRC"
-            className="inline-flex items-center justify-center h-8 w-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center h-8 w-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer shrink-0"
           >
             <Upload className="h-3.5 w-3.5" />
           </button>
@@ -148,6 +133,28 @@ export function LyricsView({
               e.target.value = '';
             }}
           />
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto touch-pan-x">
+          {isOnline && lyricsMode !== 'offline' && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => onSearchOnline(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--bg-surface-muted)] text-[var(--text-primary)] hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              Rechercher
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={onGenerateOffline}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            Repères hors ligne
+          </button>
         </div>
       </div>
 
@@ -222,10 +229,11 @@ export function LyricsView({
 
               const { words, activeWordIndex } = isActive
                 ? computeWordProgress(line, lines[index + 1], currentTime, track.duration)
-                : { words: line.text.split(/\s+/).filter(Boolean), activeWordIndex: -1 };
+                : { words: splitLyricTokens(line.text), activeWordIndex: -1 };
+              const hasSpaces = line.text.includes(' ');
 
               const targetScale = isActive
-                ? 1 + pulse * 0.028
+                ? 1 + pulse * 0.024
                 : absDist === 1
                 ? 0.96
                 : 0.93;
@@ -234,7 +242,6 @@ export function LyricsView({
                 : isPast
                 ? Math.max(0.28, 0.5 - absDist * 0.08)
                 : Math.max(0.32, 0.62 - absDist * 0.1);
-              const targetBlur = isActive ? 0 : Math.min(1.05, absDist * 0.3);
 
               return (
                 <div key={`${line.time}-${index}`} className="flex flex-col gap-1">
@@ -249,11 +256,10 @@ export function LyricsView({
                     }}
                     type="button"
                     onClick={() => onSeek(line.time)}
-                    className="group text-left w-full rounded-xl px-1 py-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] transition-[opacity,filter,transform] duration-300 ease-out origin-left"
+                    className="group text-left w-full rounded-xl px-1 py-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] transition-[opacity,transform] duration-300 ease-out origin-left"
                     style={{
                       opacity: targetOpacity,
-                      transform: `scale(${targetScale.toFixed(4)}) translateY(${isActive ? (-pulse * 2.5).toFixed(2) : 0}px)`,
-                      filter: targetBlur > 0.2 ? `blur(${targetBlur.toFixed(2)}px)` : 'none',
+                      transform: `scale(${targetScale.toFixed(4)}) translateY(${isActive ? (-pulse * 2.2).toFixed(2) : 0}px)`,
                     }}
                   >
                     <p
@@ -270,12 +276,14 @@ export function LyricsView({
                             return (
                               <span
                                 key={`${wIdx}-${word}`}
-                                className="inline-block mr-[0.28em] transition-[opacity,transform] duration-200 ease-out"
+                                className={`inline-block transition-[opacity,transform] duration-200 ease-out ${
+                                  hasSpaces ? 'mr-[0.28em]' : ''
+                                }`}
                                 style={{
                                   opacity: isSung ? 1 : 0.34,
                                   transform:
                                     isCurrentWord && isPlaying
-                                      ? `translateY(${(-1.2 - pulse * 2.4).toFixed(2)}px) scale(${(1.01 + pulse * 0.035).toFixed(3)})`
+                                      ? `translateY(${(-1.0 - pulse * 2.0).toFixed(2)}px) scale(${(1.01 + pulse * 0.03).toFixed(3)})`
                                       : 'translateY(0px) scale(1)',
                                 }}
                               >
@@ -294,4 +302,4 @@ export function LyricsView({
       )}
     </div>
   );
-}
+});

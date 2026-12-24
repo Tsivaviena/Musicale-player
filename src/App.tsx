@@ -20,11 +20,16 @@ import type {
 import { audioEngine, analyzeImportedAudioFile } from './utils/audioEngine';
 import { extractSoftAmbientHsl } from './utils/colorExtract';
 import {
+  detectTrackLanguage,
   findActiveLyricIndex,
   generateOfflineLyrics,
   normalizePlainLyrics,
   parseLrc,
 } from './utils/lyricsEngine';
+import {
+  searchLyricsOnline,
+  suggestArtworkOnline,
+} from './utils/onlineLyricsClient';
 import {
   isNativeAndroidMediaAvailable,
   scanDeviceAudioLibrary,
@@ -135,6 +140,7 @@ export default function App() {
   const tracksRef = useRef<Track[]>(tracks);
   const shuffleRef = useRef(shuffle);
   const repeatRef = useRef(repeat);
+  const autoFetchAttemptedRef = useRef<Set<string>>(new Set());
 
   const smartPlaylists = useMemo(() => buildSmartPlaylists(tracks), [tracks]);
   const allPlaylists = useMemo(
@@ -367,7 +373,7 @@ export default function App() {
     let lastEmit = 0;
 
     const loop = (ts: number) => {
-      if (isPlaying && ts - lastEmit >= 65) {
+      if (isPlaying && ts - lastEmit >= 75) {
         lastEmit = ts;
         setCurrentTime(audioEngine.getCurrentTime());
         setMetrics(audioEngine.getMetrics());
@@ -521,6 +527,7 @@ export default function App() {
   const handleGenerateLyricsOffline = useCallback(() => {
     if (!currentTrack) return;
     setLyricsError(null);
+    const lang = detectTrackLanguage(currentTrack).toUpperCase();
     const lines = generateOfflineLyrics(currentTrack, currentTrack.energyEnvelope);
     const nextData: LyricsData = {
       trackId: currentTrack.id,
@@ -528,59 +535,37 @@ export default function App() {
       synced: true,
       lines,
       updatedAt: Date.now(),
-      providerLabel: 'Moteur hors ligne Tucana',
+      providerLabel: `Repères hors ligne · ${lang}`,
     };
     setLyricsCache((prev) => ({ ...prev, [currentTrack.id]: nextData }));
-    showToast('Paroles rythmiques générées hors ligne');
+    showToast(`Repères rythmiques hors ligne (${lang})`);
   }, [currentTrack, showToast]);
 
   const handleSearchLyricsOnline = useCallback(
     async (allowGenerate: boolean) => {
       if (!currentTrack) return;
       if (!isOnline) {
-        setLyricsError('Connexion indisponible. Passez en création hors ligne.');
+        setLyricsError('Connexion indisponible. Utilisez les repères hors ligne ou un fichier .lrc.');
         return;
       }
       setLyricsLoading(true);
       setLyricsError(null);
       try {
-        const res = await fetch('/api/lyrics/search', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: currentTrack.title,
-            artist: currentTrack.artist,
-            album: currentTrack.album,
-            genre: currentTrack.genre,
-            mood: currentTrack.mood,
-            duration: currentTrack.duration,
-            bpm: currentTrack.bpm,
-            allowGenerate,
-          }),
+        const result = await searchLyricsOnline({
+          title: currentTrack.title,
+          artist: currentTrack.artist,
+          album: currentTrack.album,
+          genre: currentTrack.genre,
+          mood: currentTrack.mood,
+          duration: currentTrack.duration,
+          bpm: currentTrack.bpm,
+          allowServerAiFallback: allowGenerate,
         });
-        const data = (await res.json()) as {
-          error?: string;
-          syncedLyrics?: string | null;
-          plainLyrics?: string | null;
-          lines?: Array<{ time: number; text: string; section?: string }>;
-          providerLabel?: string;
-        };
 
-        if (!res.ok) {
-          setLyricsError(data.error || 'Aucune parole trouvée en ligne.');
-          return;
-        }
-
-        let lines = data.lines ?? [];
-        if (lines.length === 0 && data.syncedLyrics) {
-          lines = parseLrc(data.syncedLyrics);
-        }
-        if (lines.length === 0 && data.plainLyrics) {
-          lines = normalizePlainLyrics(data.plainLyrics, currentTrack.duration);
-        }
-
-        if (lines.length === 0) {
-          setLyricsError('Les paroles reçues sont vides.');
+        if (!result || result.lines.length === 0) {
+          setLyricsError(
+            'Aucune parole trouvée en ligne pour ce titre. Importez un fichier .lrc ou activez les repères hors ligne.'
+          );
           return;
         }
 
@@ -589,16 +574,20 @@ export default function App() {
           [currentTrack.id]: {
             trackId: currentTrack.id,
             source: 'online',
-            synced: Boolean(data.syncedLyrics || data.lines?.length),
-            lines,
+            synced: result.synced,
+            lines: result.lines,
             updatedAt: Date.now(),
-            providerLabel: data.providerLabel || 'En ligne',
+            providerLabel: result.providerLabel,
           },
         }));
-        showToast('Paroles synchronisées enregistrées en cache');
+        showToast(
+          result.synced
+            ? 'Paroles synchronisées enregistrées en cache'
+            : 'Paroles enregistrées en cache'
+        );
       } catch {
         setLyricsError(
-          'Recherche en ligne inaccessible. Utilisez le moteur hors ligne.'
+          'Service de paroles inaccessible pour le moment. Réessayez plus tard.'
         );
       } finally {
         setLyricsLoading(false);
@@ -606,6 +595,49 @@ export default function App() {
     },
     [currentTrack, isOnline, showToast]
   );
+
+  // Silent one-shot background lyrics fetch for uncached tracks when online
+  useEffect(() => {
+    if (!currentTrack || !settings.lyricsEnabled || settings.lyricsMode === 'offline' || !isOnline) {
+      return;
+    }
+    if (lyricsCache[currentTrack.id]) return;
+    if (autoFetchAttemptedRef.current.has(currentTrack.id)) return;
+
+    autoFetchAttemptedRef.current.add(currentTrack.id);
+    let cancelled = false;
+
+    void searchLyricsOnline({
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album,
+      genre: currentTrack.genre,
+      mood: currentTrack.mood,
+      duration: currentTrack.duration,
+      bpm: currentTrack.bpm,
+      allowServerAiFallback: false,
+    }).then((result) => {
+      if (cancelled || !result || result.lines.length === 0) return;
+      setLyricsCache((prev) => {
+        if (prev[currentTrack.id]) return prev;
+        return {
+          ...prev,
+          [currentTrack.id]: {
+            trackId: currentTrack.id,
+            source: 'online',
+            synced: result.synced,
+            lines: result.lines,
+            updatedAt: Date.now(),
+            providerLabel: result.providerLabel,
+          },
+        };
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack, settings.lyricsEnabled, settings.lyricsMode, isOnline, lyricsCache]);
 
   const handleImportLrc = useCallback(
     async (file: File) => {
@@ -654,19 +686,7 @@ export default function App() {
         let artworkUrl: string | null = null;
 
         if (settings.autoArtwork && isOnline) {
-          try {
-            const artRes = await fetch('/api/artwork/suggest', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ title, artist }),
-            });
-            if (artRes.ok) {
-              const artData = (await artRes.json()) as { artworkUrl?: string | null };
-              artworkUrl = artData.artworkUrl ?? null;
-            }
-          } catch {
-            // Leave null for soft fallback cover
-          }
+          artworkUrl = await suggestArtworkOnline(title, artist);
         }
 
         const newTrack: Track = {
@@ -845,6 +865,17 @@ export default function App() {
         if (!currentTrackRef.current || !currentTrackRef.current.id.startsWith('device-')) {
           setCurrentTrackId(res.tracks[0].id);
           audioEngine.loadTrack(res.tracks[0], 0);
+        }
+        if (Object.keys(res.embeddedLyricsMap).length > 0) {
+          setLyricsCache((prev) => {
+            const merged = { ...prev };
+            for (const [trackId, data] of Object.entries(res.embeddedLyricsMap)) {
+              if (!merged[trackId]) {
+                merged[trackId] = data;
+              }
+            }
+            return merged;
+          });
         }
         showToast(`${res.tracks.length} pistes détectées automatiquement`);
       }
