@@ -2,7 +2,6 @@
   "appId": "com.tucana.music",
   "appName": "Tucana Music",
   "webDir": "dist",
-  "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https"
   },
