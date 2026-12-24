@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { motion } from 'framer-motion';
 import { Monitor, Moon, RotateCcw, Sun } from 'lucide-react';
 import type {
@@ -55,7 +56,7 @@ function ToggleRow({
   );
 }
 
-export function SettingsView({
+export const SettingsView = memo(function SettingsView({
   settings,
   onUpdate,
   onReset,
@@ -270,4 +271,4 @@ export function SettingsView({
       </div>
     </div>
   );
-}
+});

@@ -45,7 +45,7 @@ jobs:
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/utils/lyricsEngine.test.ts src/utils/smartPlaylist.test.ts
+        run: npx --yes tsx --test src/utils/lyricsEngine.test.ts src/utils/smartPlaylist.test.ts src/utils/sheetGesture.test.ts
 
       - name: Type check
         run: npm run lint
@@ -64,8 +64,24 @@ jobs:
           npx cap sync android
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
 
-      - name: Configure Android media & notification permissions
+      - name: Configure Android media plugin & permissions
         run: |
+          mkdir -p android/app/src/main/java/com/tucana/music
+          cp android-plugin/TucanaMediaPlugin.java android/app/src/main/java/com/tucana/music/TucanaMediaPlugin.java
+          cat << 'JAVA' > android/app/src/main/java/com/tucana/music/MainActivity.java
+          package com.tucana.music;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(TucanaMediaPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
           python3 - << 'EOF'
           from pathlib import Path
           manifest = Path("android/app/src/main/AndroidManifest.xml")
@@ -82,7 +98,13 @@ jobs:
           if missing:
               block = "\n    ".join(missing) + "\n"
               content = content.replace("</manifest>", f"    {block}</manifest>")
-              manifest.write_text(content, encoding="utf-8")
+          if 'android:requestLegacyExternalStorage="true"' not in content:
+              content = content.replace(
+                  "<application",
+                  '<application android:requestLegacyExternalStorage="true"',
+                  1,
+              )
+          manifest.write_text(content, encoding="utf-8")
           EOF
 
       - name: Build Debug APK

@@ -204,6 +204,7 @@ export function LyricsView({
       ) : (
         <div
           ref={containerRef}
+          data-sheet-scroll="true"
           className="relative flex-1 min-h-0 overflow-y-auto soft-scroll py-12 pr-2"
           style={{
             maskImage:

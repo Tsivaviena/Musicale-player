@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useMotionValue,
+  useTransform,
+} from 'framer-motion';
 import {
   ChevronDown,
   FileText,
@@ -24,6 +30,14 @@ import type {
   RepeatMode,
   Track,
 } from '../types/music';
+import {
+  computeSheetVisuals,
+  computeVelocityY,
+  rubberBandOffset,
+  shouldDismissSheet,
+  shouldStartSheetDrag,
+  type PointerSample,
+} from '../utils/sheetGesture';
 import { formatDuration } from '../utils/smartPlaylist';
 import { ArtworkCover } from './ArtworkCover';
 import { LyricsView } from './LyricsView';
@@ -110,6 +124,62 @@ export function NowPlayingSheet({
   const [mobilePane, setMobilePane] = useState<'player' | 'lyrics' | 'queue'>('player');
   const [showAudioMenu, setShowAudioMenu] = useState(false);
 
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const dragY = useMotionValue(0);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    locked: 'undecided' | 'drag' | 'cancel';
+    startedInScrollable: boolean;
+    scrollEl: HTMLElement | null;
+    scrollTopAtStart: number;
+    samples: PointerSample[];
+  }>({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    locked: 'undecided',
+    startedInScrollable: false,
+    scrollEl: null,
+    scrollTopAtStart: 0,
+    samples: [],
+  });
+  const dismissedByGestureRef = useRef(false);
+
+  const sheetScale = useTransform(dragY, (y) => {
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    return computeSheetVisuals(y, vh).scale;
+  });
+  const sheetRadius = useTransform(dragY, (y) => {
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    return computeSheetVisuals(y, vh).borderRadius;
+  });
+  const backdropOpacity = useTransform(dragY, (y) => {
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    return computeSheetVisuals(y, vh).backdropOpacity;
+  });
+
+  // Reset drag offset cleanly whenever the sheet opens
+  useEffect(() => {
+    if (open) {
+      dismissedByGestureRef.current = false;
+      dragY.set(0);
+    }
+  }, [open, dragY]);
+
+  // Prevent background page scrolling while the player sheet covers the screen
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && open) onClose();
@@ -118,50 +188,243 @@ export function NowPlayingSheet({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  const progress = track && track.duration > 0 ? Math.max(0, Math.min(1, currentTime / track.duration)) : 0;
+  const finishDrag = useCallback(() => {
+    const st = dragStateRef.current;
+    if (!st.active) return;
+
+    const wasDragging = st.locked === 'drag';
+    const currentOffset = dragY.get();
+    const velocityY = computeVelocityY(st.samples);
+
+    st.active = false;
+    st.pointerId = null;
+    st.locked = 'undecided';
+    st.samples = [];
+
+    if (!wasDragging) return;
+
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const decision = shouldDismissSheet(currentOffset, velocityY, vh);
+
+    if (decision.dismiss) {
+      dismissedByGestureRef.current = true;
+      const isFast = decision.reason === 'velocity';
+      const exitVelocity = isFast ? Math.max(velocityY, 1600) : Math.max(velocityY, 450);
+      let didClose = false;
+      const triggerClose = () => {
+        if (didClose) return;
+        didClose = true;
+        onClose();
+      };
+
+      const stopHandle: { current: (() => void) | null } = { current: null };
+      const controls = animate(dragY, vh + 24, {
+        type: 'spring',
+        stiffness: isFast ? 520 : 390,
+        damping: isFast ? 46 : 40,
+        mass: 0.65,
+        velocity: exitVelocity,
+        restDelta: 10,
+        restSpeed: 120,
+        onUpdate: (latest) => {
+          if (latest >= vh * 0.9) {
+            triggerClose();
+            stopHandle.current?.();
+          }
+        },
+        onComplete: triggerClose,
+      });
+      stopHandle.current = () => controls.stop();
+    } else {
+      animate(dragY, 0, {
+        type: 'spring',
+        stiffness: 440,
+        damping: 36,
+        mass: 0.72,
+        velocity: velocityY,
+      });
+    }
+  }, [dragY, onClose]);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    // Never hijack range sliders, audio menus, or explicit no-drag controls
+    if (
+      target.closest('input[type="range"], [data-no-sheet-drag="true"]')
+    ) {
+      return;
+    }
+
+    const scrollable = target.closest('[data-sheet-scroll="true"]') as HTMLElement | null;
+    dragY.stop();
+
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      locked: 'undecided',
+      startedInScrollable: Boolean(scrollable),
+      scrollEl: scrollable,
+      scrollTopAtStart: scrollable ? scrollable.scrollTop : 0,
+      samples: [{ y: e.clientY, time: performance.now() }],
+    };
+  }, [dragY]);
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = dragStateRef.current;
+      if (!st.active || st.pointerId !== e.pointerId) return;
+
+      const deltaX = e.clientX - st.startX;
+      const deltaY = e.clientY - st.startY;
+      const now = performance.now();
+
+      if (st.locked === 'undecided') {
+        const decision = shouldStartSheetDrag(
+          deltaX,
+          deltaY,
+          st.startedInScrollable,
+          st.scrollTopAtStart
+        );
+        if (decision === 'cancel') {
+          st.active = false;
+          st.pointerId = null;
+          return;
+        }
+        if (decision === 'undecided') return;
+
+        st.locked = 'drag';
+        st.startY = e.clientY;
+        st.samples = [{ y: e.clientY, time: now }];
+        try {
+          sheetRef.current?.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if browser refuses pointer capture
+        }
+      }
+
+      const rawOffset = e.clientY - st.startY;
+      dragY.set(rubberBandOffset(rawOffset));
+      st.samples.push({ y: e.clientY, time: now });
+      if (st.samples.length > 10) {
+        st.samples.shift();
+      }
+    },
+    [dragY]
+  );
+
+  // Also support touchmove prevention only when actively dragging down to avoid scroll fighting
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!open || !el) return;
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (dragStateRef.current.locked === 'drag') {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => el.removeEventListener('touchmove', onTouchMove);
+  }, [open]);
+
+  const progress =
+    track && track.duration > 0 ? Math.max(0, Math.min(1, currentTime / track.duration)) : 0;
   const beatScale = isPlaying ? 1 + metrics.beatPulse * 0.022 : 1;
 
   return (
     <AnimatePresence>
       {open && track && (
         <motion.div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Lecture en cours : ${track.title}`}
-          initial={{ y: '100%', opacity: 0.6 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: '100%', opacity: 0.5 }}
-          transition={
-            settings.fluidTransitions
-              ? { type: 'spring', stiffness: 320, damping: 34, mass: 0.9 }
-              : { duration: 0.2 }
-          }
-          className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden"
+          key="now-playing-portal"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: 1 }}
+          exit={{
+            opacity: 0,
+            transition: { duration: dismissedByGestureRef.current ? 0.05 : 0.2 },
+          }}
+          className="fixed inset-0 z-50"
+          data-testid="now-playing-overlay"
         >
-          {/* Soft artwork-tinted atmospheric wash */}
-          <div className="absolute inset-0 ambient-wash pointer-events-none" />
+          {/* Dimmed backdrop fades continuously as you pull down to reveal the app underneath */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.22 }}
+            style={{ opacity: backdropOpacity }}
+            className="absolute inset-0 bg-black/32 dark:bg-black/58 pointer-events-none"
+          />
 
-          {/* Header bar */}
-          <header className="relative z-10 flex items-center justify-between px-4 md:px-10 h-14 md:h-16 shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Réduire le lecteur"
-              className="h-11 w-11 -ml-2 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+          <motion.div
+            initial={
+              settings.fluidTransitions
+                ? { opacity: 0, scale: 0.9, y: 110 }
+                : { opacity: 0 }
+            }
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={
+              settings.fluidTransitions
+                ? { type: 'spring', stiffness: 380, damping: 34, mass: 0.78 }
+                : { duration: 0.18 }
+            }
+            style={{ transformOrigin: '50% 94%' }}
+            className="relative h-full w-full"
+          >
+            <motion.div
+              ref={sheetRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Lecture en cours : ${track.title}`}
+              data-testid="now-playing-sheet"
+              style={{
+                y: dragY,
+                scale: sheetScale,
+                borderRadius: sheetRadius,
+                transformOrigin: '50% 94%',
+                touchAction: mobilePane === 'player' ? 'pan-x' : 'pan-y',
+              }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={finishDrag}
+              onPointerCancel={finishDrag}
+              className="relative h-full w-full flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden shadow-[0_-10px_50px_rgba(0,0,0,0.22)] will-change-transform select-none"
             >
-              <ChevronDown className="h-5 w-5" />
-            </button>
+              {/* Soft artwork-tinted atmospheric wash */}
+              <div className="absolute inset-0 ambient-wash pointer-events-none" />
 
-            <div className="text-center min-w-0 px-2">
-              <p className="text-[11px] font-medium text-[var(--text-muted)] tracking-wide">
-                En lecture
-              </p>
-              <p className="text-[13px] font-medium text-[var(--text-primary)] truncate max-w-[200px] md:max-w-[340px]">
-                {track.album}
-              </p>
-            </div>
+              {/* Subtle Material 3 drag handle affordance */}
+              <div
+                className="relative z-10 flex justify-center pt-[max(0.55rem,env(safe-area-inset-top))] pb-0.5 shrink-0 cursor-grab active:cursor-grabbing"
+                aria-hidden="true"
+              >
+                <span className="h-1 w-10 rounded-full bg-[var(--border-strong)] opacity-75" />
+              </div>
 
-            <div className="relative">
+              {/* Header bar */}
+              <header className="relative z-10 flex items-center justify-between px-4 md:px-10 pt-0.5 pb-2 md:h-14 md:py-0 shrink-0 cursor-grab active:cursor-grabbing">
+                <button
+                  type="button"
+                  data-no-sheet-drag="true"
+                  onClick={onClose}
+                  aria-label="Réduire le lecteur"
+                  className="h-11 w-11 -ml-2 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+                >
+                  <ChevronDown className="h-5 w-5" />
+                </button>
+
+              <div className="text-center min-w-0 px-2">
+                <p className="text-[11px] font-medium text-[var(--text-muted)] tracking-wide">
+                  En lecture
+                </p>
+                <p className="text-[13px] font-medium text-[var(--text-primary)] truncate max-w-[200px] md:max-w-[340px]">
+                  {track.album}
+                </p>
+              </div>
+
+              <div className="relative" data-no-sheet-drag="true">
               <button
                 type="button"
                 onClick={() => setShowAudioMenu((s) => !s)}
@@ -537,6 +800,7 @@ export function NowPlayingSheet({
                   ) : (
                     <motion.div
                       key="queue-panel"
+                      data-sheet-scroll="true"
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -8 }}
@@ -594,6 +858,8 @@ export function NowPlayingSheet({
               </div>
             </div>
           </div>
+            </motion.div>
+          </motion.div>
         </motion.div>
       )}
     </AnimatePresence>

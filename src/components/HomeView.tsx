@@ -1,5 +1,6 @@
+import { memo } from 'react';
 import { motion } from 'framer-motion';
-import { Heart, Pause, Play, Plus } from 'lucide-react';
+import { Heart, Pause, Play } from 'lucide-react';
 import type { AudioMetrics, Playlist, Track } from '../types/music';
 import { formatDuration } from '../utils/smartPlaylist';
 import { ArtworkCover } from './ArtworkCover';
@@ -17,10 +18,9 @@ interface HomeViewProps {
   onOpenPlaylist: (playlist: Playlist) => void;
   onOpenLibrary: () => void;
   onOpenPlayer: () => void;
-  onImportAudio: () => void;
 }
 
-export function HomeView({
+export const HomeView = memo(function HomeView({
   tracks,
   currentTrack,
   isPlaying,
@@ -32,7 +32,6 @@ export function HomeView({
   onOpenPlaylist,
   onOpenLibrary,
   onOpenPlayer,
-  onImportAudio,
 }: HomeViewProps) {
   const featured = currentTrack ?? tracks[0];
   const recentTracks = [...tracks].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt).slice(0, 4);
@@ -88,14 +87,6 @@ export function HomeView({
                   className="inline-flex items-center gap-2 px-4 py-3 rounded-full text-sm font-medium text-[var(--text-primary)] bg-[var(--bg-surface-muted)] hover:opacity-85 transition-opacity cursor-pointer whitespace-nowrap"
                 >
                   Paroles
-                </button>
-                <button
-                  type="button"
-                  onClick={onImportAudio}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-full text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="h-4 w-4" />
-                  Importer
                 </button>
               </div>
             </div>
@@ -248,4 +239,4 @@ export function HomeView({
       </section>
     </div>
   );
-}
+});

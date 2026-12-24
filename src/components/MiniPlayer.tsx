@@ -38,7 +38,7 @@ export function MiniPlayer({
       initial={{ y: 24, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-      className="fixed left-0 right-0 bottom-14 md:bottom-0 z-30 h-14 md:h-[72px] bg-[var(--bg-surface-elevated)] backdrop-blur-xl border-t border-[var(--border-subtle)]"
+      className="hidden md:block fixed left-0 right-0 bottom-0 z-30 h-[72px] bg-[var(--bg-surface-elevated)] backdrop-blur-xl border-t border-[var(--border-subtle)]"
     >
       {/* Ultra-fine progress hairline along top edge */}
       <div className="absolute top-0 left-0 right-0 h-[2px] bg-[var(--border-subtle)] overflow-hidden">

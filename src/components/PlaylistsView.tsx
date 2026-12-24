@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Play, Plus, Trash2 } from 'lucide-react';
 import type { Playlist, Track } from '../types/music';
@@ -17,7 +17,7 @@ interface PlaylistsViewProps {
   onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
 }
 
-export function PlaylistsView({
+export const PlaylistsView = memo(function PlaylistsView({
   tracks,
   smartPlaylists,
   customPlaylists,
@@ -281,4 +281,4 @@ export function PlaylistsView({
       )}
     </div>
   );
-}
+});

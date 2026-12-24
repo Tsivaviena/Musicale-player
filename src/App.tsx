@@ -26,6 +26,11 @@ import {
   parseLrc,
 } from './utils/lyricsEngine';
 import {
+  isNativeAndroidMediaAvailable,
+  scanDeviceAudioLibrary,
+  type ScanStatus,
+} from './utils/localMediaScanner';
+import {
   buildSmartPlaylists,
   extractTrackMetaFromFilename,
   generatePromptSmartPlaylist,
@@ -48,6 +53,7 @@ import { DynamicIsland } from './components/DynamicIsland';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
+import { MobileFloatingDock } from './components/MobileFloatingDock';
 import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { PlaylistModal } from './components/PlaylistModal';
 import { PlaylistsView } from './components/PlaylistsView';
@@ -85,6 +91,7 @@ export default function App() {
   );
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [navOriginX, setNavOriginX] = useState<string>('12.5%');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
@@ -115,6 +122,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
     null
+  );
+  const isNativeAndroid = useMemo(() => isNativeAndroidMediaAvailable(), []);
+  const [scanStatus, setScanStatus] = useState<ScanStatus>(
+    isNativeAndroid ? 'idle' : 'web-mode'
   );
 
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -192,13 +203,21 @@ export default function App() {
     if (currentTrackId) saveLastTrackId(currentTrackId);
   }, [currentTrackId]);
 
-  // System / Light / Dark theme synchronization
+  // System / Light / Dark theme synchronization + Android system bar theme-color
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const isDark =
         settings.theme === 'dark' || (settings.theme === 'system' && mq.matches);
       document.documentElement.classList.toggle('dark', isDark);
+      const color = isDark ? '#0e0f10' : '#f4f4f1';
+      let meta = document.querySelector('meta[name="theme-color"]:not([media])');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'theme-color');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', color);
     };
     apply();
     mq.addEventListener('change', apply);
@@ -348,7 +367,7 @@ export default function App() {
     let lastEmit = 0;
 
     const loop = (ts: number) => {
-      if (isPlaying && ts - lastEmit >= 45) {
+      if (isPlaying && ts - lastEmit >= 65) {
         lastEmit = ts;
         setCurrentTime(audioEngine.getCurrentTime());
         setMetrics(audioEngine.getMetrics());
@@ -809,6 +828,58 @@ export default function App() {
     importInputRef.current?.click();
   }, []);
 
+  const handleRescanDevice = useCallback(
+    async (requestPermission: boolean) => {
+      if (!isNativeAndroid) return;
+      setScanStatus('scanning');
+      const res = await scanDeviceAudioLibrary(requestPermission);
+      setScanStatus(res.status);
+      if (res.status === 'ready' && res.tracks.length > 0) {
+        setTracks((prev) => {
+          const manualImports = prev.filter(
+            (t) => t.isLocalImport && !t.id.startsWith('device-')
+          );
+          return [...res.tracks, ...manualImports];
+        });
+        setQueueIds(res.tracks.map((t) => t.id));
+        if (!currentTrackRef.current || !currentTrackRef.current.id.startsWith('device-')) {
+          setCurrentTrackId(res.tracks[0].id);
+          audioEngine.loadTrack(res.tracks[0], 0);
+        }
+        showToast(`${res.tracks.length} pistes détectées automatiquement`);
+      }
+    },
+    [isNativeAndroid, showToast]
+  );
+
+  // Automatic local audio detection on native Tucana Android APK launch
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    void handleRescanDevice(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNativeAndroid]);
+
+  const handleOpenPlayer = useCallback(() => setPlayerOpen(true), []);
+  const handleClosePlayer = useCallback(() => setPlayerOpen(false), []);
+  const handleOpenLibrary = useCallback(() => setActiveTab('library'), []);
+  const handleOpenCreateModal = useCallback(() => setPlaylistModalOpen(true), []);
+  const handleOpenPlaylist = useCallback((pl: Playlist) => {
+    setSelectedPlaylistId(pl.id);
+    setActiveTab('playlists');
+  }, []);
+  const handleSelectPlaylist = useCallback((pl: Playlist | null) => {
+    setSelectedPlaylistId(pl?.id ?? null);
+  }, []);
+  const handleSelectMobileTab = useCallback((tab: NavTab, idx: number) => {
+    setNavOriginX(`${idx * 25 + 12.5}%`);
+    setActiveTab(tab);
+    if (tab !== 'playlists') setSelectedPlaylistId(null);
+  }, []);
+  const handlePlayFromHome = useCallback(
+    (t: Track) => handlePlayTrack(t, tracksRef.current),
+    [handlePlayTrack]
+  );
+
   const progressRatio =
     currentTrack && currentTrack.duration > 0
       ? currentTime / currentTrack.duration
@@ -816,8 +887,8 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={settings.fluidTransitions ? 'user' : 'always'}>
-      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex transition-colors duration-300">
-        {/* Hidden device audio file picker */}
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex overflow-x-clip transition-colors duration-300">
+        {/* Hidden device audio file picker (browser fallback) */}
         <input
           ref={importInputRef}
           type="file"
@@ -900,7 +971,7 @@ export default function App() {
 
         {/* Main view area */}
         <main
-          className={`flex-1 min-w-0 px-4 sm:px-6 md:px-10 pt-5 pb-36 md:pb-28 ${
+          className={`flex-1 min-w-0 px-4 sm:px-6 md:px-10 pt-safe-top pb-44 md:pb-28 ${
             settings.dynamicIslandEnabled && !islandDismissed ? 'md:pt-20' : 'md:pt-10'
           }`}
         >
@@ -913,24 +984,28 @@ export default function App() {
                   Tucana
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={triggerAudioImport}
-                aria-label="Importer un fichier audio"
-                className="h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Importer
-              </button>
             </div>
 
-            <AnimatePresence mode="wait">
+            <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={`${activeTab}-${selectedPlaylistId ?? 'root'}`}
-                initial={settings.fluidTransitions ? { opacity: 0, y: 12 } : { opacity: 0 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={settings.fluidTransitions ? { opacity: 0, y: -8 } : { opacity: 0 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                style={{ transformOrigin: `${navOriginX} 92%` }}
+                initial={
+                  settings.fluidTransitions
+                    ? { opacity: 0, scale: 0.93, y: 40 }
+                    : { opacity: 0 }
+                }
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={
+                  settings.fluidTransitions
+                    ? { opacity: 0, scale: 0.97, y: 14 }
+                    : { opacity: 0 }
+                }
+                transition={
+                  settings.fluidTransitions
+                    ? { type: 'spring', stiffness: 420, damping: 34, mass: 0.72 }
+                    : { duration: 0.16 }
+                }
               >
                 {activeTab === 'home' && (
                   <HomeView
@@ -939,16 +1014,12 @@ export default function App() {
                     isPlaying={isPlaying}
                     metrics={metrics}
                     smartPlaylists={smartPlaylists}
-                    onPlayTrack={(t) => handlePlayTrack(t, tracks)}
+                    onPlayTrack={handlePlayFromHome}
                     onTogglePlay={handleTogglePlay}
                     onToggleFavorite={handleToggleFavorite}
-                    onOpenPlaylist={(pl) => {
-                      setSelectedPlaylistId(pl.id);
-                      setActiveTab('playlists');
-                    }}
-                    onOpenLibrary={() => setActiveTab('library')}
-                    onOpenPlayer={() => setPlayerOpen(true)}
-                    onImportAudio={triggerAudioImport}
+                    onOpenPlaylist={handleOpenPlaylist}
+                    onOpenLibrary={handleOpenLibrary}
+                    onOpenPlayer={handleOpenPlayer}
                   />
                 )}
 
@@ -959,11 +1030,14 @@ export default function App() {
                     isPlaying={isPlaying}
                     metrics={metrics}
                     customPlaylists={customPlaylists}
+                    scanStatus={scanStatus}
+                    isNativeAndroid={isNativeAndroid}
                     onPlayTrack={handlePlayTrack}
                     onTogglePlay={handleTogglePlay}
                     onToggleFavorite={handleToggleFavorite}
                     onAddTrackToPlaylist={handleAddTrackToPlaylist}
                     onImportAudio={triggerAudioImport}
+                    onRescanDevice={(req) => void handleRescanDevice(req)}
                   />
                 )}
 
@@ -973,9 +1047,9 @@ export default function App() {
                     smartPlaylists={smartPlaylists}
                     customPlaylists={customPlaylists}
                     selectedPlaylist={selectedPlaylist}
-                    onSelectPlaylist={(pl) => setSelectedPlaylistId(pl?.id ?? null)}
+                    onSelectPlaylist={handleSelectPlaylist}
                     onPlayTrack={handlePlayTrack}
-                    onOpenCreateModal={() => setPlaylistModalOpen(true)}
+                    onOpenCreateModal={handleOpenCreateModal}
                     onDeletePlaylist={handleDeletePlaylist}
                     onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
                   />
@@ -1005,36 +1079,22 @@ export default function App() {
           onTogglePlay={handleTogglePlay}
           onNext={handleNext}
           onToggleFavorite={handleToggleFavorite}
-          onOpenPlayer={() => setPlayerOpen(true)}
+          onOpenPlayer={handleOpenPlayer}
           onVolumeChange={setVolume}
         />
 
-        {/* Mobile bottom navigation bar (56px, paired with 56px MiniPlayer = 13.2% of 844px) */}
-        <nav
-          aria-label="Navigation mobile"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 grid grid-cols-4 items-center bg-[var(--bg-surface-elevated)] backdrop-blur-xl border-t border-[var(--border-subtle)]"
-        >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  if (item.id !== 'playlists') setSelectedPlaylistId(null);
-                }}
-                className={`relative h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
-                  active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                <Icon className="h-[19px] w-[19px] stroke-[1.75]" aria-hidden="true" />
-                <span className="text-[10px] font-medium leading-none">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        {/* Unified Material 3 Floating Dock (mobile & Tucana Android) */}
+        <MobileFloatingDock
+          activeTab={activeTab}
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          metrics={metrics}
+          onSelectTab={handleSelectMobileTab}
+          onTogglePlay={handleTogglePlay}
+          onNext={handleNext}
+          onOpenPlayer={handleOpenPlayer}
+        />
 
         {/* Expandable Now Playing full-screen sheet */}
         <NowPlayingSheet
@@ -1053,7 +1113,7 @@ export default function App() {
           lyricsError={lyricsError}
           isOnline={isOnline}
           sleepMinutesLeft={sleepMinutesLeft}
-          onClose={() => setPlayerOpen(false)}
+          onClose={handleClosePlayer}
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
@@ -1096,7 +1156,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}
               transition={{ duration: 0.18 }}
-              className="fixed bottom-32 md:bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] text-xs font-medium shadow-lg whitespace-nowrap"
+              className="fixed bottom-[172px] md:bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] text-xs font-medium shadow-lg whitespace-nowrap"
             >
               {toast}
             </motion.div>

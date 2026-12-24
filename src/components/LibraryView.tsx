@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowDownUp, Heart, ListPlus, Plus, Search, X } from 'lucide-react';
+import { ArrowDownUp, FolderOpen, Heart, ListPlus, RefreshCw, Search, X } from 'lucide-react';
 import type { AudioMetrics, Playlist, SortField, Track } from '../types/music';
+import type { ScanStatus } from '../utils/localMediaScanner';
 import { formatDuration, sortTracks } from '../utils/smartPlaylist';
 import { ArtworkCover } from './ArtworkCover';
 import { WaveformBars } from './WaveformBars';
@@ -12,11 +13,14 @@ interface LibraryViewProps {
   isPlaying: boolean;
   metrics: AudioMetrics;
   customPlaylists: Playlist[];
+  scanStatus: ScanStatus;
+  isNativeAndroid: boolean;
   onPlayTrack: (track: Track, queue?: Track[]) => void;
   onTogglePlay: () => void;
   onToggleFavorite: (id: string) => void;
   onAddTrackToPlaylist: (playlistId: string, trackId: string) => void;
   onImportAudio: () => void;
+  onRescanDevice: (requestPermission: boolean) => void;
 }
 
 const SORT_LABELS: Array<{ id: SortField; label: string }> = [
@@ -27,17 +31,20 @@ const SORT_LABELS: Array<{ id: SortField; label: string }> = [
   { id: 'duration', label: 'Durée' },
 ];
 
-export function LibraryView({
+export const LibraryView = memo(function LibraryView({
   tracks,
   currentTrack,
   isPlaying,
   metrics,
   customPlaylists,
+  scanStatus,
+  isNativeAndroid,
   onPlayTrack,
   onTogglePlay,
   onToggleFavorite,
   onAddTrackToPlaylist,
   onImportAudio,
+  onRescanDevice,
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('recent');
@@ -71,18 +78,59 @@ export function LibraryView({
             Bibliothèque
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            {tracks.length} pistes locales et synchronisées
+            {scanStatus === 'scanning'
+              ? 'Détection automatique de votre musique…'
+              : isNativeAndroid
+              ? `${tracks.length} pistes détectées sur l’appareil`
+              : `${tracks.length} pistes prêtes à l’écoute`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onImportAudio}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-medium bg-[var(--ink-control)] text-[var(--ink-control-text)] hover:opacity-90 transition-opacity cursor-pointer self-start sm:self-auto whitespace-nowrap"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Importer des fichiers
-        </button>
+
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {isNativeAndroid && (
+            <button
+              type="button"
+              disabled={scanStatus === 'scanning'}
+              onClick={() => onRescanDevice(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-medium bg-[var(--ink-control)] text-[var(--ink-control-text)] hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${scanStatus === 'scanning' ? 'animate-spin' : ''}`}
+              />
+              Actualiser
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onImportAudio}
+            className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-full text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            Ajouter un fichier
+          </button>
+        </div>
       </div>
+
+      {/* Native Android automatic scan permission banner */}
+      {isNativeAndroid && scanStatus === 'permission-required' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+          <div>
+            <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+              Détection automatique des fichiers audio
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              Autorisez l’accès à votre musique pour charger automatiquement toutes vos pistes.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRescanDevice(true)}
+            className="px-4 py-2 rounded-full text-xs font-medium bg-[var(--ink-control)] text-[var(--ink-control-text)] self-start sm:self-auto cursor-pointer whitespace-nowrap"
+          >
+            Autoriser
+          </button>
+        </div>
+      )}
 
       {/* Search + sort toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
@@ -111,7 +159,7 @@ export function LibraryView({
           )}
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">
+        <div className="flex items-center gap-1 overflow-x-auto touch-pan-x pb-1 lg:pb-0">
           <ArrowDownUp className="h-3.5 w-3.5 text-[var(--text-muted)] mr-1 shrink-0" aria-hidden="true" />
           {SORT_LABELS.map((item) => {
             const active = sortField === item.id;
@@ -266,4 +314,4 @@ export function LibraryView({
       )}
     </div>
   );
-}
+});
