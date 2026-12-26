@@ -9,16 +9,30 @@ export function formatDuration(seconds: number): string {
 }
 
 export function extractTrackMetaFromFilename(filename: string): { title: string; artist: string } {
-  const base = filename.replace(/\.[^/.]+$/, '').replace(/_/g, ' ').trim();
-  const dashParts = base.split(/\s+-\s+/);
+  const cleaned = filename
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[_]+/g, ' ')
+    .replace(/\b(official|officiel|lyrics?|lyric video|audio|video|hd|hq|4k|128k|320k|mp3|flac|m4a|remastered)\b/gi, ' ')
+    .replace(/\(\s*\)|\[\s*\]/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  const normalizeWords = (text: string) =>
+    text
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => (w.length > 1 && w === w.toLowerCase() ? w[0].toUpperCase() + w.slice(1) : w))
+      .join(' ');
+
+  const dashParts = cleaned.split(/\s+-\s+/);
   if (dashParts.length >= 2) {
     return {
-      artist: dashParts[0].trim() || 'Artiste local',
-      title: dashParts.slice(1).join(' - ').trim() || base,
+      artist: normalizeWords(dashParts[0].trim()) || 'Artiste local',
+      title: normalizeWords(dashParts.slice(1).join(' - ').trim()) || normalizeWords(cleaned),
     };
   }
   return {
-    title: base || 'Piste locale',
+    title: normalizeWords(cleaned) || 'Piste locale',
     artist: 'Fichier local',
   };
 }
@@ -89,7 +103,7 @@ export function buildSmartPlaylists(tracks: Track[]): Playlist[] {
     return tracks.find((t) => t.id === ids[0])?.artworkUrl ?? null;
   };
 
-  return [
+  const list: Playlist[] = [
     {
       id: 'smart-favorites',
       name: 'Favoris',
@@ -157,6 +171,16 @@ export function buildSmartPlaylists(tracks: Track[]): Playlist[] {
       coverUrl: coverOf(recents),
     },
   ];
+
+  // Always lead the Home carousel with populated playlists carrying real artwork
+  return list.sort((a, b) => {
+    const aHasTracks = a.trackIds.length > 0 ? 1 : 0;
+    const bHasTracks = b.trackIds.length > 0 ? 1 : 0;
+    if (aHasTracks !== bHasTracks) return bHasTracks - aHasTracks;
+    const aHasCover = a.coverUrl ? 1 : 0;
+    const bHasCover = b.coverUrl ? 1 : 0;
+    return bHasCover - aHasCover;
+  });
 }
 
 export function generatePromptSmartPlaylist(

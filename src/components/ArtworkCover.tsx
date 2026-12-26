@@ -20,6 +20,14 @@ export function ArtworkCover({
 }: ArtworkCoverProps) {
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(src) && !failed;
+  const hueA = Math.abs(Math.round(fallbackHue)) % 360;
+  const hueB = (hueA + 42) % 360;
+  const hueC = (hueA + 312) % 360;
+  const monogram = (alt || 'M')
+    .replace(/[^a-zA-ZÀ-ÿ0-9 ]/g, '')
+    .trim()
+    .slice(0, 1)
+    .toUpperCase();
 
   return (
     <div
@@ -27,7 +35,7 @@ export function ArtworkCover({
       style={
         !showImage
           ? {
-              background: `linear-gradient(145deg, hsl(${fallbackHue} 10% 78%), hsl(${(fallbackHue + 28) % 360} 8% 54%))`,
+              background: `radial-gradient(120% 100% at 15% 15%, hsl(${hueB} 46% 74%) 0%, transparent 62%), radial-gradient(95% 95% at 88% 88%, hsl(${hueC} 38% 42%) 0%, transparent 68%), linear-gradient(145deg, hsl(${hueA} 32% 58%), hsl(${hueB} 28% 30%))`,
             }
           : undefined
       }
@@ -43,8 +51,18 @@ export function ArtworkCover({
           className="h-full w-full object-cover pointer-events-none transition-transform duration-500 ease-out"
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-white/75">
-          <Disc3 className="h-1/3 w-1/3 max-h-14 max-w-14 stroke-[1.4]" aria-hidden="true" />
+        <div className="relative flex h-full w-full items-center justify-center text-white/90">
+          <div
+            aria-hidden="true"
+            className="absolute inset-[14%] rounded-full border border-white/18 pointer-events-none"
+          />
+          {monogram && monogram.length === 1 ? (
+            <span className="font-display font-semibold tracking-tight text-white/92 text-[clamp(1rem,30%,2.4rem)] leading-none drop-shadow-sm">
+              {monogram}
+            </span>
+          ) : (
+            <Disc3 className="h-1/3 w-1/3 max-h-12 max-w-12 stroke-[1.5]" aria-hidden="true" />
+          )}
         </div>
       )}
     </div>

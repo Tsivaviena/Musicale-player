@@ -209,7 +209,13 @@ function mapNativeItemToTrack(item: NativeMediaItem): Track | null {
       ? item.title.trim()
       : '';
   const isGenericTitle = /^(track\s*\d+|piste\s*\d+|audio|unknown|aud[-_]|recording)/i.test(rawTitle);
-  const title = rawTitle && !isGenericTitle ? rawTitle : fallbackMeta.title;
+  const looksLikeFilename = rawTitle.includes('_') || /\.(mp3|flac|m4a|wav|ogg)$/i.test(rawTitle);
+  const title =
+    rawTitle && !isGenericTitle
+      ? looksLikeFilename
+        ? extractTrackMetaFromFilename(rawTitle).title
+        : rawTitle
+      : fallbackMeta.title;
   const artist =
     item.artist && item.artist.trim() && item.artist !== '<unknown>'
       ? item.artist.trim()

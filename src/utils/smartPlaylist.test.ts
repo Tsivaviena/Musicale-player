@@ -23,7 +23,7 @@ test('extractTrackMetaFromFilename splits Artist - Title cleanly', () => {
   });
   assert.deepEqual(extractTrackMetaFromFilename('sketch_matin.mp3'), {
     artist: 'Fichier local',
-    title: 'sketch matin',
+    title: 'Sketch Matin',
   });
 });
 

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import {
+  AnimatePresence,
+  MotionConfig,
+  animate,
+  motion,
+  useMotionValue,
+  useTransform,
+} from 'framer-motion';
 import {
   Disc3,
   Home,
@@ -36,9 +43,9 @@ import {
   isHeroPlayerActive,
   MINI_PLAYER_HIDE_DELAY_MS,
   resolvePausedSurface,
-  resolveTabSwipe,
   type PlayerSurface,
 } from './utils/dockMotion';
+import { computePaneParallax, M3_SPRING_SPATIAL } from './utils/m3Motion';
 import {
   isNativeAndroidMediaAvailable,
   notifyNativePlaybackState,
@@ -76,6 +83,7 @@ import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { PlaylistModal } from './components/PlaylistModal';
 import { PlaylistsView } from './components/PlaylistsView';
 import { SettingsView } from './components/SettingsView';
+import { UnifiedPlayerMorph } from './components/UnifiedPlayerMorph';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -104,6 +112,8 @@ const NAV_ORDER: Record<NavTab, number> = {
   playlists: 2,
   settings: 3,
 };
+
+const NAV_TAB_BY_INDEX: NavTab[] = ['home', 'library', 'playlists', 'settings'];
 
 interface TucanaWindow extends Window {
   __tucanaHandleBack?: () => boolean;
@@ -180,11 +190,27 @@ export default function App() {
   const navHistoryRef = useRef<NavTab[]>([]);
   const handleBackRef = useRef<() => boolean>(() => false);
   const offlineSeedRef = useRef<Record<string, number>>({});
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : true
+  );
+  const tabProgress = useMotionValue<number>(0);
+  const tabRibbonX = useTransform(tabProgress, (p) => `-${Math.max(-0.22, Math.min(3.22, p)) * 25}%`);
+  const pane0Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 0).scale);
+  const pane0Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 0).opacity);
+  const pane1Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 1).scale);
+  const pane1Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 1).opacity);
+  const pane2Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 2).scale);
+  const pane2Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 2).opacity);
+  const pane3Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 3).scale);
+  const pane3Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 3).opacity);
+  const isSwipingTabsRef = useRef(false);
   const tabSwipeRef = useRef<{
     active: boolean;
+    locked: 'undecided' | 'horizontal' | 'vertical';
     startX: number;
     startY: number;
-    startTime: number;
+    startP: number;
+    samples: Array<{ p: number; t: number }>;
   } | null>(null);
 
   const smartPlaylists = useMemo(() => buildSmartPlaylists(tracks), [tracks]);
@@ -233,6 +259,23 @@ export default function App() {
     isPlayingRef.current = isPlaying;
     playerSurfaceRef.current = playerSurface;
   }, [currentTrack, queueIds, tracks, shuffle, repeat, isPlaying, playerSurface]);
+
+  // Keep mobile/desktop player gating reactive on resize/orientation changes
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  // Animate continuous tabProgress ribbon + liquid dock droplet whenever activeTab changes programmatically
+  useEffect(() => {
+    if (isSwipingTabsRef.current) return;
+    const targetIdx = NAV_ORDER[activeTab];
+    const controls = animate(tabProgress, targetIdx, M3_SPRING_SPATIAL);
+    return () => controls.stop();
+  }, [activeTab, tabProgress]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1278,10 +1321,23 @@ export default function App() {
     [handlePlayTrack]
   );
 
-  // Horizontal touch swipe anywhere on the main surface navigates tabs with liquid droplet motion
+  const handleSurfaceChange = useCallback(
+    (next: Exclude<PlayerSurface, 'none'>) => {
+      setPlayerSurface(next);
+      if (next === 'hero') {
+        switchTab('home');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (next === 'dock' && !isPlayingRef.current) {
+        setPausedAtMs(Date.now());
+      }
+    },
+    [switchTab]
+  );
+
+  // Continuous 1:1 horizontal swipe across all 4 mobile panes (syncs dock droplet in real time!)
   const handleMainTouchStart = useCallback(
     (e: React.TouchEvent<HTMLElement>) => {
-      if (playerOpen || playlistModalOpen || e.touches.length !== 1) return;
+      if (!isMobile || playerOpen || playlistModalOpen || e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
       if (
         target?.closest('[data-no-tab-swipe="true"], input, textarea, select, [role="slider"]')
@@ -1289,33 +1345,91 @@ export default function App() {
         return;
       }
       const touch = e.touches[0];
+      tabProgress.stop();
+      const startP = tabProgress.get();
       tabSwipeRef.current = {
         active: true,
+        locked: 'undecided',
         startX: touch.clientX,
         startY: touch.clientY,
-        startTime: performance.now(),
+        startP,
+        samples: [{ p: startP, t: performance.now() }],
       };
     },
-    [playerOpen, playlistModalOpen]
+    [isMobile, playerOpen, playlistModalOpen, tabProgress]
   );
 
-  const handleMainTouchEnd = useCallback(
+  const handleMainTouchMove = useCallback(
     (e: React.TouchEvent<HTMLElement>) => {
       const st = tabSwipeRef.current;
-      if (!st?.active) return;
-      st.active = false;
-      const touch = e.changedTouches[0];
-      if (!touch) return;
+      if (!st?.active || e.touches.length !== 1) return;
+      const touch = e.touches[0];
       const dx = touch.clientX - st.startX;
       const dy = touch.clientY - st.startY;
-      const dtSec = Math.max(0.016, (performance.now() - st.startTime) / 1000);
-      const nextTab = resolveTabSwipe(activeTab, dx, dy, dx / dtSec);
-      if (nextTab) {
-        switchTab(nextTab);
+
+      if (st.locked === 'undecided') {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+          st.locked = 'horizontal';
+          isSwipingTabsRef.current = true;
+        } else {
+          st.locked = 'vertical';
+          st.active = false;
+          return;
+        }
       }
+
+      if (st.locked !== 'horizontal') return;
+      const width = Math.max(320, window.innerWidth);
+      const rawP = st.startP - dx / width;
+      let nextP = rawP;
+      if (rawP < 0) nextP = rawP * 0.24;
+      else if (rawP > 3) nextP = 3 + (rawP - 3) * 0.24;
+      tabProgress.set(nextP);
+
+      const now = performance.now();
+      st.samples.push({ p: nextP, t: now });
+      if (st.samples.length > 8) st.samples.shift();
     },
-    [activeTab, switchTab]
+    [tabProgress]
   );
+
+  const handleMainTouchEnd = useCallback(() => {
+    const st = tabSwipeRef.current;
+    if (!st?.active) return;
+    const wasHorizontal = st.locked === 'horizontal';
+    tabSwipeRef.current = null;
+    isSwipingTabsRef.current = false;
+
+    if (!wasHorizontal) return;
+
+    const currentP = tabProgress.get();
+    let velocity = 0;
+    if (st.samples.length >= 2) {
+      const last = st.samples[st.samples.length - 1];
+      const anchor = st.samples[0];
+      const dt = (last.t - anchor.t) / 1000;
+      if (dt > 0.008) velocity = (last.p - anchor.p) / dt;
+    }
+
+    let targetIdx = Math.round(currentP);
+    if (velocity > 0.75) targetIdx = Math.min(3, Math.floor(currentP) + 1);
+    else if (velocity < -0.75) targetIdx = Math.max(0, Math.ceil(currentP) - 1);
+    targetIdx = Math.max(0, Math.min(3, targetIdx));
+
+    animate(tabProgress, targetIdx, {
+      type: 'spring',
+      stiffness: 460,
+      damping: 36,
+      mass: 0.65,
+      velocity,
+    });
+
+    const nextTab = NAV_TAB_BY_INDEX[targetIdx];
+    if (nextTab && nextTab !== activeTab) {
+      switchTab(nextTab);
+    }
+  }, [activeTab, switchTab, tabProgress]);
 
   const progressRatio =
     currentTrack && currentTrack.duration > 0
@@ -1420,16 +1534,104 @@ export default function App() {
           }}
         />
 
-        {/* Main view area with horizontal tab swipe */}
+        {/* Main view area with continuous 1:1 horizontal TabPager on mobile */}
         <main
           onTouchStart={handleMainTouchStart}
+          onTouchMove={handleMainTouchMove}
           onTouchEnd={handleMainTouchEnd}
-          className={`flex-1 min-w-0 px-4 sm:px-6 md:px-10 pt-[max(4.4rem,calc(var(--safe-top)+3.85rem))] pb-44 md:pb-28 ${
+          onTouchCancel={handleMainTouchEnd}
+          className={`flex-1 min-w-0 px-0 md:px-10 pt-[max(4.4rem,calc(var(--safe-top)+3.85rem))] pb-44 md:pb-28 ${
             settings.dynamicIslandEnabled && showMiniPlayer && !islandDismissed ? 'md:pt-20' : 'md:pt-10'
           }`}
         >
-          <div className="max-w-5xl mx-auto">
+          {/* Mobile: continuous 4-pane horizontal ribbon (zero unmounting blink!) */}
+          <div className="md:hidden overflow-x-clip w-full">
+            <motion.div
+              data-testid="mobile-tab-pager"
+              style={{ x: tabRibbonX }}
+              className="flex w-[400%] items-start will-change-transform"
+            >
+              <motion.div
+                style={{ scale: pane0Scale, opacity: pane0Opacity }}
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                aria-hidden={activeTab !== 'home'}
+              >
+                <HomeView
+                  tracks={tracks}
+                  currentTrack={currentTrack}
+                  heroSpaceReserved={showHeroPlayer && activeTab === 'home'}
+                  playlists={allPlaylists}
+                  isPlaying={isPlaying}
+                  metrics={metrics}
+                  smartPlaylists={smartPlaylists}
+                  onPlayTrack={handlePlayFromHome}
+                  onTogglePlay={handleTogglePlay}
+                  onToggleFavorite={handleToggleFavorite}
+                  onOpenPlaylist={handleOpenPlaylist}
+                  onOpenLibrary={handleOpenLibrary}
+                  onOpenPlaylistsTab={handleOpenPlaylistsTab}
+                />
+              </motion.div>
 
+              <motion.div
+                style={{ scale: pane1Scale, opacity: pane1Opacity }}
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                aria-hidden={activeTab !== 'library'}
+              >
+                <LibraryView
+                  tracks={tracks}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  metrics={metrics}
+                  customPlaylists={customPlaylists}
+                  scanStatus={scanStatus}
+                  isNativeAndroid={isNativeAndroid}
+                  initialQuery={libraryInitialQuery}
+                  onPlayTrack={handlePlayTrack}
+                  onTogglePlay={handleTogglePlay}
+                  onToggleFavorite={handleToggleFavorite}
+                  onAddTrackToPlaylist={handleAddTrackToPlaylist}
+                  onImportAudio={triggerAudioImport}
+                  onRescanDevice={(req) => void handleRescanDevice(req)}
+                />
+              </motion.div>
+
+              <motion.div
+                style={{ scale: pane2Scale, opacity: pane2Opacity }}
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                aria-hidden={activeTab !== 'playlists'}
+              >
+                <PlaylistsView
+                  tracks={tracks}
+                  smartPlaylists={smartPlaylists}
+                  customPlaylists={customPlaylists}
+                  selectedPlaylist={selectedPlaylist}
+                  onSelectPlaylist={handleSelectPlaylist}
+                  onPlayTrack={handlePlayTrack}
+                  onOpenCreateModal={handleOpenCreateModal}
+                  onDeletePlaylist={handleDeletePlaylist}
+                  onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+                />
+              </motion.div>
+
+              <motion.div
+                style={{ scale: pane3Scale, opacity: pane3Opacity }}
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                aria-hidden={activeTab !== 'settings'}
+              >
+                <SettingsView
+                  settings={settings}
+                  onUpdate={handleUpdateSettings}
+                  onReset={handleReset}
+                  canInstallPwa={Boolean(installPrompt)}
+                  onInstallPwa={() => void handleInstallPwa()}
+                />
+              </motion.div>
+            </motion.div>
+          </div>
+
+          {/* Desktop: spacious single-column container */}
+          <div className="hidden md:block max-w-5xl mx-auto">
             <AnimatePresence mode="wait" initial={false} custom={navDirection}>
               <motion.div
                 key={`${activeTab}-${selectedPlaylistId ?? 'root'}`}
@@ -1445,7 +1647,7 @@ export default function App() {
                   <HomeView
                     tracks={tracks}
                     currentTrack={currentTrack}
-                    showHeroPlayer={showHeroPlayer}
+                    heroSpaceReserved={false}
                     playlists={allPlaylists}
                     isPlaying={isPlaying}
                     metrics={metrics}
@@ -1456,7 +1658,6 @@ export default function App() {
                     onOpenPlaylist={handleOpenPlaylist}
                     onOpenLibrary={handleOpenLibrary}
                     onOpenPlaylistsTab={handleOpenPlaylistsTab}
-                    onOpenPlayer={handleOpenPlayer}
                   />
                 )}
 
@@ -1507,8 +1708,61 @@ export default function App() {
           </div>
         </main>
 
-        {/* Persistent compact MiniPlayer (desktop) */}
-        {showMiniPlayer && (
+        {/* SINGLE CONTINUOUSLY MORPHING PLAYER (Mobile & Android only: dock <-> fullscreen <-> hero) */}
+        {isMobile && (
+          <UnifiedPlayerMorph
+            surface={playerSurface}
+            activeTab={activeTab}
+            track={currentTrack}
+            queue={queueTracks}
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            pausedAtMs={pausedAtMs}
+            volume={volume}
+            shuffle={shuffle}
+            repeat={repeat}
+            settings={settings}
+            lyrics={currentLyrics}
+            lyricsLoading={lyricsLoading}
+            lyricsError={lyricsError}
+            isOnline={isOnline}
+            sleepMinutesLeft={sleepMinutesLeft}
+            onSurfaceChange={handleSurfaceChange}
+            onTogglePlay={handleTogglePlay}
+            onPrev={handlePrev}
+            onNext={handleNext}
+            onSeek={handleSeek}
+            onVolumeChange={setVolume}
+            onToggleShuffle={() => setShuffle((s) => !s)}
+            onCycleRepeat={() =>
+              setRepeat((r) => (r === 'all' ? 'one' : r === 'one' ? 'off' : 'all'))
+            }
+            onToggleFavorite={handleToggleFavorite}
+            onSelectTrack={(t) => handlePlayTrack(t)}
+            onSearchLyricsOnline={(allowGen, customQuery) =>
+              void handleSearchLyricsOnline(allowGen, customQuery)
+            }
+            onGenerateLyricsOffline={handleGenerateLyricsOffline}
+            onImportLrc={(f) => void handleImportLrc(f)}
+            onPasteLyrics={handlePasteLyrics}
+            onUpdateSettings={handleUpdateSettings}
+            onSetSleepTimer={(min) => {
+              setSleepEndAt(min ? Date.now() + min * 60_000 : null);
+              showToast(min ? `Minuterie réglée sur ${min} min` : 'Minuterie désactivée');
+            }}
+            onOpenSettings={() => switchTab('settings')}
+          />
+        )}
+
+        {/* Material 3 Expressive Floating Navigation Capsule (Mobile & Android) */}
+        <MobileFloatingDock
+          activeTab={activeTab}
+          liveTabProgress={tabProgress}
+          onSelectTab={handleSelectMobileTab}
+        />
+
+        {/* Desktop-only MiniPlayer & NowPlayingSheet (prevents duplicate player DOM on mobile!) */}
+        {!isMobile && showMiniPlayer && (
           <MiniPlayer
             track={currentTrack}
             isPlaying={isPlaying}
@@ -1523,64 +1777,50 @@ export default function App() {
           />
         )}
 
-        {/* Unified Material 3 Floating Dock (mobile & Android) */}
-        <MobileFloatingDock
-          activeTab={activeTab}
-          track={currentTrack}
-          showMiniPlayer={showMiniPlayer}
-          pausedAtMs={pausedAtMs}
-          isPlaying={isPlaying}
-          currentTime={currentTime}
-          metrics={metrics}
-          onSelectTab={handleSelectMobileTab}
-          onTogglePlay={handleTogglePlay}
-          onNext={handleNext}
-          onOpenPlayer={() => handleOpenPlayer('dock')}
-        />
-
-        {/* Expandable Now Playing full-screen sheet */}
-        <NowPlayingSheet
-          open={playerOpen}
-          openOrigin={playerOrigin}
-          track={currentTrack}
-          queue={queueTracks}
-          isPlaying={isPlaying}
-          currentTime={currentTime}
-          volume={volume}
-          shuffle={shuffle}
-          repeat={repeat}
-          metrics={metrics}
-          settings={settings}
-          lyrics={currentLyrics}
-          lyricsLoading={lyricsLoading}
-          lyricsError={lyricsError}
-          isOnline={isOnline}
-          sleepMinutesLeft={sleepMinutesLeft}
-          onClose={handleClosePlayer}
-          onTogglePlay={handleTogglePlay}
-          onPrev={handlePrev}
-          onNext={handleNext}
-          onSeek={handleSeek}
-          onVolumeChange={setVolume}
-          onToggleShuffle={() => setShuffle((s) => !s)}
-          onCycleRepeat={() =>
-            setRepeat((r) => (r === 'all' ? 'one' : r === 'one' ? 'off' : 'all'))
-          }
-          onToggleFavorite={handleToggleFavorite}
-          onSelectTrack={(t) => handlePlayTrack(t)}
-          onSearchLyricsOnline={(allowGen, customQuery) =>
-            void handleSearchLyricsOnline(allowGen, customQuery)
-          }
-          onGenerateLyricsOffline={handleGenerateLyricsOffline}
-          onImportLrc={(f) => void handleImportLrc(f)}
-          onPasteLyrics={handlePasteLyrics}
-          onUpdateSettings={handleUpdateSettings}
-          onSetSleepTimer={(min) => {
-            setSleepEndAt(min ? Date.now() + min * 60_000 : null);
-            showToast(min ? `Minuterie réglée sur ${min} min` : 'Minuterie désactivée');
-          }}
-          onOpenSettings={() => switchTab('settings')}
-        />
+        {!isMobile && (
+          <NowPlayingSheet
+            open={playerOpen}
+            openOrigin={playerOrigin}
+            track={currentTrack}
+            queue={queueTracks}
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            volume={volume}
+            shuffle={shuffle}
+            repeat={repeat}
+            metrics={metrics}
+            settings={settings}
+            lyrics={currentLyrics}
+            lyricsLoading={lyricsLoading}
+            lyricsError={lyricsError}
+            isOnline={isOnline}
+            sleepMinutesLeft={sleepMinutesLeft}
+            onClose={handleClosePlayer}
+            onTogglePlay={handleTogglePlay}
+            onPrev={handlePrev}
+            onNext={handleNext}
+            onSeek={handleSeek}
+            onVolumeChange={setVolume}
+            onToggleShuffle={() => setShuffle((s) => !s)}
+            onCycleRepeat={() =>
+              setRepeat((r) => (r === 'all' ? 'one' : r === 'one' ? 'off' : 'all'))
+            }
+            onToggleFavorite={handleToggleFavorite}
+            onSelectTrack={(t) => handlePlayTrack(t)}
+            onSearchLyricsOnline={(allowGen, customQuery) =>
+              void handleSearchLyricsOnline(allowGen, customQuery)
+            }
+            onGenerateLyricsOffline={handleGenerateLyricsOffline}
+            onImportLrc={(f) => void handleImportLrc(f)}
+            onPasteLyrics={handlePasteLyrics}
+            onUpdateSettings={handleUpdateSettings}
+            onSetSleepTimer={(min) => {
+              setSleepEndAt(min ? Date.now() + min * 60_000 : null);
+              showToast(min ? `Minuterie réglée sur ${min} min` : 'Minuterie désactivée');
+            }}
+            onOpenSettings={() => switchTab('settings')}
+          />
+        )}
 
         {/* Create playlist / smart playlist modal */}
         <PlaylistModal

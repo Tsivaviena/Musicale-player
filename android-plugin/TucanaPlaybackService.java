@@ -10,9 +10,6 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -61,8 +58,6 @@ public class TucanaPlaybackService extends Service {
     private static volatile TucanaPlaybackService activeInstance;
 
     private PowerManager.WakeLock wakeLock;
-    private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
     private MediaSession mediaSession;
 
     private String lastTitle = "Musical";
@@ -75,17 +70,6 @@ public class TucanaPlaybackService extends Service {
     private boolean lastPlaying = false;
     private String lastArtworkKey = "";
     private Bitmap lastArtworkBitmap = null;
-
-    private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS
-            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            if (focusChange != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && lastPlaying) {
-                applyImmediatePlayingState(false, computeEstimatedPositionMs());
-                dispatchAction(ACTION_PAUSE, -1L);
-            }
-        }
-    };
 
     public static void setActionListener(ActionListener listener) {
         actionListener = listener;
@@ -128,7 +112,6 @@ public class TucanaPlaybackService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Musical::PlaybackWakeLock");
             wakeLock.setReferenceCounted(false);
         }
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         initMediaSession();
     }
 
@@ -213,55 +196,14 @@ public class TucanaPlaybackService extends Service {
         }
     }
 
-    private void requestAudioFocus() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (focusRequest == null) {
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build();
-                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attrs)
-                        .setWillPauseWhenDucked(false)
-                        .setOnAudioFocusChangeListener(focusChangeListener)
-                        .build();
-                }
-                audioManager.requestAudioFocus(focusRequest);
-            } else {
-                audioManager.requestAudioFocus(
-                    focusChangeListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-                );
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void abandonAudioFocus() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-                audioManager.abandonAudioFocusRequest(focusRequest);
-            } else {
-                audioManager.abandonAudioFocus(focusChangeListener);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     private synchronized void applyImmediatePlayingState(boolean playing, long positionMs) {
         lastPlaying = playing;
         lastPositionMs = Math.max(0L, positionMs);
         lastPositionRealtimeMs = SystemClock.elapsedRealtime();
 
         if (playing) {
-            requestAudioFocus();
             acquireWakeLock();
         } else {
-            abandonAudioFocus();
             releaseWakeLock();
         }
 
@@ -277,7 +219,6 @@ public class TucanaPlaybackService extends Service {
         lastPlaying = false;
         lastPositionMs = computeEstimatedPositionMs();
         lastPositionRealtimeMs = SystemClock.elapsedRealtime();
-        abandonAudioFocus();
         releaseWakeLock();
 
         // Always push explicit STATE_STOPPED (speed = 0) before deactivating session
@@ -368,10 +309,8 @@ public class TucanaPlaybackService extends Service {
         }
 
         if (isPlaying) {
-            requestAudioFocus();
             acquireWakeLock();
         } else {
-            abandonAudioFocus();
             releaseWakeLock();
         }
 
@@ -596,7 +535,6 @@ public class TucanaPlaybackService extends Service {
     @Override
     public void onDestroy() {
         activeInstance = null;
-        abandonAudioFocus();
         releaseWakeLock();
         if (mediaSession != null) {
             PlaybackState stopped = new PlaybackState.Builder()

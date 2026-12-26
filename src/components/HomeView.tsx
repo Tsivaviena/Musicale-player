@@ -1,11 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AnimatePresence,
-  animate,
-  motion,
-  useMotionValue,
-  useTransform,
-} from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   ChevronDown,
@@ -13,20 +7,19 @@ import {
   Heart,
   ListMusic,
   Mic2,
-  Pause,
-  Play,
   Sparkles,
 } from 'lucide-react';
 import type { AudioMetrics, Playlist, Track } from '../types/music';
 import { buildExtraCategoryCards, type ExtraHomeCategoryCard } from '../utils/dockMotion';
 import { formatDuration } from '../utils/smartPlaylist';
+import { M3_SPRING_BOUNCY } from '../utils/m3Motion';
 import { ArtworkCover } from './ArtworkCover';
 import { WaveformBars } from './WaveformBars';
 
 interface HomeViewProps {
   tracks: Track[];
   currentTrack: Track | null;
-  showHeroPlayer: boolean;
+  heroSpaceReserved?: boolean;
   playlists: Playlist[];
   isPlaying: boolean;
   metrics: AudioMetrics;
@@ -37,7 +30,6 @@ interface HomeViewProps {
   onOpenPlaylist: (playlist: Playlist) => void;
   onOpenLibrary: (initialQuery?: string) => void;
   onOpenPlaylistsTab: () => void;
-  onOpenPlayer: (origin?: 'hero' | 'dock') => void;
 }
 
 const CATEGORY_ICONS: Record<ExtraHomeCategoryCard['kind'], typeof Disc3> = {
@@ -47,10 +39,17 @@ const CATEGORY_ICONS: Record<ExtraHomeCategoryCard['kind'], typeof Disc3> = {
   album: Disc3,
 };
 
+const CATEGORY_TONES: Record<ExtraHomeCategoryCard['kind'], string> = {
+  playlist: 'bg-[#ede9e0] dark:bg-[#23221e] text-[#2c2820] dark:text-[#ede7d9]',
+  artist: 'bg-[#e6ece7] dark:bg-[#1c241f] text-[#1f3024] dark:text-[#d7e8dc]',
+  genre: 'bg-[#e8e7ef] dark:bg-[#201f27] text-[#29253a] dark:text-[#dfdcf0]',
+  album: 'bg-[#efe8e4] dark:bg-[#26201d] text-[#352620] dark:text-[#eeddd5]',
+};
+
 export const HomeView = memo(function HomeView({
   tracks,
   currentTrack,
-  showHeroPlayer,
+  heroSpaceReserved = false,
   playlists,
   isPlaying,
   metrics,
@@ -61,9 +60,7 @@ export const HomeView = memo(function HomeView({
   onOpenPlaylist,
   onOpenLibrary,
   onOpenPlaylistsTab,
-  onOpenPlayer,
 }: HomeViewProps) {
-  const featured = currentTrack ?? tracks[0];
   const allRecentTracks = useMemo(
     () => [...tracks].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt),
     [tracks]
@@ -82,27 +79,16 @@ export const HomeView = memo(function HomeView({
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [activeSlide, setActiveSlide] = useState(0);
 
-  // Pull-down gesture motion values for Hero -> Fullscreen Player
-  const heroPullY = useMotionValue(0);
-  const heroScale = useTransform(heroPullY, [0, 130], [1, 1.045]);
-  const heroRadius = useTransform(heroPullY, [0, 130], [32, 22]);
-  const heroStartRef = useRef<{ active: boolean; startX: number; startY: number } | null>(null);
+  // Dedicated pull handle touch tracking (never steals horizontal carousel or vertical scroll!)
+  const handleStartYRef = useRef<number | null>(null);
+  const recentsStartYRef = useRef<number | null>(null);
 
-  // Pull-down gesture motion values for Cards zone -> extra Playlists/Artistes/Genres cards
-  const cardsPullY = useMotionValue(0);
-  const cardsStartRef = useRef<{ active: boolean; startX: number; startY: number } | null>(null);
-
-  // Pull-down gesture motion values for Récents zone -> ALL recently played tracks
-  const recentsPullY = useMotionValue(0);
-  const recentsStartRef = useRef<{ active: boolean; startX: number; startY: number } | null>(null);
-
-  // Material 3 Expressive scroll-linked focus & gentle tapering on mobile carousel
   const handleCarouselScroll = useCallback(() => {
     const container = carouselRef.current;
     if (!container) return;
 
     const containerRect = container.getBoundingClientRect();
-    const center = containerRect.left + containerRect.width * 0.44;
+    const center = containerRect.left + containerRect.width * 0.42;
     let closestIdx = 0;
     let closestDist = Infinity;
 
@@ -138,161 +124,47 @@ export const HomeView = memo(function HomeView({
     };
   }, [handleCarouselScroll]);
 
-  // Hero card pull-down handlers -> expand music into fullscreen player
-  const onHeroPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement | null)?.closest('button[aria-label*="pause"], button[aria-label*="Lire"]')) {
-      return;
+  const onExploreTouchStart = useCallback((e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) return;
+    handleStartYRef.current = e.touches[0].clientY;
+  }, []);
+
+  const onExploreTouchMove = useCallback((e: React.TouchEvent<HTMLElement>) => {
+    if (handleStartYRef.current === null) return;
+    const dy = e.touches[0].clientY - handleStartYRef.current;
+    if (dy > 14 && !cardsExpanded) {
+      setCardsExpanded(true);
+      handleStartYRef.current = null;
+    } else if (dy < -14 && cardsExpanded) {
+      setCardsExpanded(false);
+      handleStartYRef.current = null;
     }
-    heroStartRef.current = { active: true, startX: e.clientX, startY: e.clientY };
+  }, [cardsExpanded]);
+
+  const onExploreTouchEnd = useCallback(() => {
+    handleStartYRef.current = null;
   }, []);
 
-  const onHeroPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const st = heroStartRef.current;
-      if (!st?.active) return;
-      const dx = e.clientX - st.startX;
-      const dy = e.clientY - st.startY;
-      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12) {
-        st.active = false;
-        animate(heroPullY, 0, { type: 'spring', stiffness: 420, damping: 32 });
-        return;
-      }
-      if (dy > 6) {
-        try {
-          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-          }
-        } catch {
-          // Ignore browsers refusing capture
-        }
-        const damped = Math.min(130, dy * 0.62);
-        heroPullY.set(damped);
-      }
-    },
-    [heroPullY]
-  );
-
-  const onHeroPointerEnd = useCallback(
-    (e?: React.PointerEvent<HTMLElement>) => {
-      const st = heroStartRef.current;
-      if (!st?.active) return;
-      st.active = false;
-      if (e) {
-        try {
-          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.releasePointerCapture?.(e.pointerId);
-          }
-        } catch {
-          // Ignore
-        }
-      }
-      const pulled = heroPullY.get();
-      animate(heroPullY, 0, { type: 'spring', stiffness: 540, damping: 32 });
-      if (pulled >= 36) {
-        onOpenPlayer('hero');
-      }
-    },
-    [heroPullY, onOpenPlayer]
-  );
-
-  // Cards zone pull-down handlers -> toggle extra category cards
-  const onCardsPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    cardsStartRef.current = { active: true, startX: e.clientX, startY: e.clientY };
+  const onRecentsHandleTouchStart = useCallback((e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) return;
+    recentsStartYRef.current = e.touches[0].clientY;
   }, []);
 
-  const onCardsPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const st = cardsStartRef.current;
-      if (!st?.active) return;
-      const dx = e.clientX - st.startX;
-      const dy = e.clientY - st.startY;
-      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 14) {
-        st.active = false;
-        animate(cardsPullY, 0, { type: 'spring', stiffness: 420, damping: 32 });
-        return;
-      }
-      if (dy > 10 && !cardsExpanded) {
-        try {
-          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-          }
-        } catch {
-          // Ignore
-        }
-        cardsPullY.set(Math.min(34, dy * 0.28));
-      } else if (dy < -10 && cardsExpanded) {
-        try {
-          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-          }
-        } catch {
-          // Ignore
-        }
-        cardsPullY.set(Math.max(-18, dy * 0.24));
-      }
-    },
-    [cardsExpanded, cardsPullY]
-  );
+  const onRecentsHandleTouchMove = useCallback((e: React.TouchEvent<HTMLElement>) => {
+    if (recentsStartYRef.current === null) return;
+    const dy = e.touches[0].clientY - recentsStartYRef.current;
+    if (dy > 16 && !recentsExpanded) {
+      setRecentsExpanded(true);
+      recentsStartYRef.current = null;
+    } else if (dy < -16 && recentsExpanded) {
+      setRecentsExpanded(false);
+      recentsStartYRef.current = null;
+    }
+  }, [recentsExpanded]);
 
-  const onCardsPointerEnd = useCallback(() => {
-    const st = cardsStartRef.current;
-    if (!st?.active) return;
-    st.active = false;
-    const val = cardsPullY.get();
-    animate(cardsPullY, 0, { type: 'spring', stiffness: 420, damping: 30 });
-    if (val >= 20) setCardsExpanded(true);
-    else if (val <= -12) setCardsExpanded(false);
-  }, [cardsPullY]);
-
-  // Récents zone pull-down handlers -> reveal ALL recently played tracks
-  const onRecentsPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement | null)?.closest('button')) return;
-    recentsStartRef.current = { active: true, startX: e.clientX, startY: e.clientY };
+  const onRecentsHandleTouchEnd = useCallback(() => {
+    recentsStartYRef.current = null;
   }, []);
-
-  const onRecentsPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const st = recentsStartRef.current;
-      if (!st?.active) return;
-      const dx = e.clientX - st.startX;
-      const dy = e.clientY - st.startY;
-      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 14) {
-        st.active = false;
-        animate(recentsPullY, 0, { type: 'spring', stiffness: 420, damping: 32 });
-        return;
-      }
-      if (dy > 10 && !recentsExpanded) {
-        try {
-          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-          }
-        } catch {
-          // Ignore
-        }
-        recentsPullY.set(Math.min(32, dy * 0.28));
-      } else if (dy < -10 && recentsExpanded) {
-        try {
-          if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-          }
-        } catch {
-          // Ignore
-        }
-        recentsPullY.set(Math.max(-14, dy * 0.22));
-      }
-    },
-    [recentsExpanded, recentsPullY]
-  );
-
-  const onRecentsPointerEnd = useCallback(() => {
-    const st = recentsStartRef.current;
-    if (!st?.active) return;
-    st.active = false;
-    const val = recentsPullY.get();
-    animate(recentsPullY, 0, { type: 'spring', stiffness: 420, damping: 30 });
-    if (val >= 18) setRecentsExpanded(true);
-    else if (val <= -10) setRecentsExpanded(false);
-  }, [recentsPullY]);
 
   const handleCategoryClick = (cat: ExtraHomeCategoryCard) => {
     if (cat.kind === 'playlist') {
@@ -302,136 +174,26 @@ export const HomeView = memo(function HomeView({
     }
   };
 
-  const heroPullScaleY = useTransform(heroPullY, [0, 140], [1, 1.07]);
-  const heroPullOpacity = useTransform(heroPullY, [0, 140], [1, 0.96]);
-
-  const beatScale = isPlaying && currentTrack?.id === featured?.id ? 1 + metrics.beatPulse * 0.032 : 1;
-
   return (
-    <div className="flex flex-col gap-7 md:gap-10 select-none">
-      {/* Unified Player Surface (compact top card on Home — shown ONLY when folded UP to 'hero') */}
-      <AnimatePresence initial={false}>
-        {showHeroPlayer && featured && (
-          <motion.section
-            key="unified-home-hero-player"
-            data-testid="home-hero-card"
-            initial={{ opacity: 0, y: -24, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -18, scale: 0.96 }}
-            transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.6 }}
-            style={{
-              scale: heroScale,
-              scaleY: heroPullScaleY,
-              opacity: heroPullOpacity,
-              y: heroPullY,
-              borderRadius: heroRadius,
-              transformOrigin: '50% 0%',
-            }}
-            onDragStart={(e) => e.preventDefault()}
-            onPointerDown={onHeroPointerDown}
-            onPointerMove={onHeroPointerMove}
-            onPointerUp={onHeroPointerEnd}
-            onPointerCancel={onHeroPointerEnd}
-            onLostPointerCapture={onHeroPointerEnd}
-            className="relative z-20 overflow-hidden rounded-[28px] bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-[0_14px_34px_-18px_rgba(0,0,0,0.2)] will-change-transform select-none touch-none cursor-grab active:cursor-grabbing"
-          >
-            <div className="absolute inset-0 ambient-wash pointer-events-none" />
-            <div className="relative flex items-center gap-3.5 px-3.5 pt-3.5 pb-2">
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.95 }}
-                animate={{ scale: beatScale }}
-                transition={{ type: 'spring', stiffness: 380, damping: 26 }}
-                onClick={() => onOpenPlayer('hero')}
-                aria-label={`Agrandir le lecteur : ${featured.title}`}
-                className="shrink-0 w-[68px] h-[68px] rounded-[18px] overflow-hidden shadow-[0_10px_24px_-10px_rgba(0,0,0,0.28)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
-              >
-                <ArtworkCover
-                  src={featured.artworkUrl}
-                  alt={featured.title}
-                  fallbackHue={featured.fallbackHue}
-                  roundedClass="rounded-[18px]"
-                  className="w-full h-full"
-                  priority
-                />
-              </motion.button>
-
-              <div
-                onClick={() => onOpenPlayer('hero')}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenPlayer('hero');
-                  }
-                }}
-                aria-label={`Ouvrir ${featured.title} par ${featured.artist}`}
-                className="min-w-0 flex-1 py-1 cursor-pointer focus-visible:outline-none"
-              >
-                <h1 className="font-display text-[19px] sm:text-[22px] font-semibold tracking-[-0.024em] leading-tight text-[var(--text-primary)] truncate">
-                  {featured.title}
-                </h1>
-                <p className="text-[13.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                  {featured.artist}
-                </p>
-              </div>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.86 }}
-                transition={{ type: 'spring', stiffness: 520, damping: 26 }}
-                onClick={() => {
-                  if (currentTrack?.id === featured.id) {
-                    onTogglePlay();
-                  } else {
-                    onPlayTrack(featured);
-                  }
-                }}
-                aria-label={isPlaying && currentTrack?.id === featured.id ? 'Mettre en pause' : 'Lire'}
-                className="h-11 w-11 shrink-0 rounded-full flex items-center justify-center bg-[var(--ink-control)] text-[var(--ink-control-text)] shadow-sm cursor-pointer"
-              >
-                {isPlaying && currentTrack?.id === featured.id ? (
-                  <Pause className="h-4.5 w-4.5 fill-current" />
-                ) : (
-                  <Play className="h-4.5 w-4.5 fill-current ml-0.5" />
-                )}
-              </motion.button>
-            </div>
-
-            {/* Subtle pull-down affordance bar to stretch card into fullscreen player */}
-            <div
-              className="relative flex justify-center pb-2 pt-0.5 pointer-events-none"
-              aria-hidden="true"
-            >
-              <span className="h-1 w-9 rounded-full bg-[var(--border-strong)] opacity-65" />
-            </div>
-          </motion.section>
-        )}
-      </AnimatePresence>
-
-      {/* Material 3 Expressive Multi-Browse Carousel + pull-down for Playlists/Artistes/Genres */}
-      <motion.section
-        style={{ y: cardsPullY }}
-        onPointerDown={onCardsPointerDown}
-        onPointerMove={onCardsPointerMove}
-        onPointerUp={onCardsPointerEnd}
-        onPointerCancel={onCardsPointerEnd}
-        onLostPointerCapture={onCardsPointerEnd}
-        className="will-change-transform"
-        data-testid="home-cards-section"
-      >
-        <div className="flex items-center justify-between gap-2 mb-4">
-          <h2 className="font-display text-[18px] sm:text-xl font-semibold tracking-[-0.022em] text-[var(--text-primary)] whitespace-nowrap">
+    <motion.div
+      initial={false}
+      animate={{ paddingTop: heroSpaceReserved ? 92 : 0 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.7 }}
+      className="flex flex-col gap-6 md:gap-10 md:!pt-0 select-none"
+    >
+      {/* Material 3 Expressive Full-Bleed Multi-Browse Carousel */}
+      <section data-testid="home-cards-section">
+        <div className="flex items-center justify-between gap-2 mb-3.5">
+          <h2 className="font-display text-[20px] sm:text-xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] whitespace-nowrap">
             Sélections
           </h2>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3.5 shrink-0">
             <motion.button
               type="button"
               whileTap={{ scale: 0.93 }}
               onClick={() => setCardsExpanded((v) => !v)}
               data-testid="home-cards-expand-btn"
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
             >
               {cardsExpanded ? 'Réduire' : 'Explorer'}
               <motion.span
@@ -446,7 +208,7 @@ export const HomeView = memo(function HomeView({
               type="button"
               whileTap={{ scale: 0.94 }}
               onClick={() => onOpenLibrary()}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
             >
               Voir tout
               <ArrowRight className="h-3.5 w-3.5" />
@@ -454,11 +216,11 @@ export const HomeView = memo(function HomeView({
           </div>
         </div>
 
-        {/* Mobile Expressive Snap Carousel (marked no-tab-swipe so horizontal scroll works naturally) */}
+        {/* Mobile Full-Bleed Editorial Snap Carousel (zero pill badges, dark scrim, crisp white type) */}
         <div
           ref={carouselRef}
           data-no-tab-swipe="true"
-          className="flex md:hidden gap-3.5 overflow-x-auto snap-x snap-mandatory -mx-4 px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x"
+          className="flex md:hidden gap-3 overflow-x-auto snap-x snap-mandatory scroll-pl-4 -mx-4 px-4 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x"
           data-testid="m3-home-carousel"
         >
           {quickMixes.map((mix, idx) => {
@@ -470,73 +232,98 @@ export const HomeView = memo(function HomeView({
                   cardRefs.current[idx] = el;
                 }}
                 type="button"
-                initial={{ opacity: 0, y: 18, scale: 0.94 }}
+                initial={{ opacity: 0, y: 16, scale: 0.94 }}
                 animate={{
-                  opacity: isFocused ? 1 : 0.85,
-                  scale: isFocused ? 1 : 0.945,
-                  y: isFocused ? 0 : 4,
-                  rotateZ: isFocused ? 0 : idx > activeSlide ? 0.6 : -0.6,
+                  opacity: isFocused ? 1 : 0.86,
+                  scale: isFocused ? 1 : 0.94,
+                  y: isFocused ? 0 : 6,
+                  rotateZ: isFocused ? 0 : idx > activeSlide ? 1.1 : -1.1,
                 }}
                 whileTap={{ scale: 0.92 }}
                 transition={{
-                  type: 'spring',
-                  stiffness: 500,
-                  damping: 30,
-                  mass: 0.6,
-                  delay: Math.min(idx, 4) * 0.015,
+                  ...M3_SPRING_BOUNCY,
+                  delay: Math.min(idx, 3) * 0.02,
                 }}
                 onClick={() => onOpenPlaylist(mix)}
-                className={`snap-start shrink-0 text-left relative overflow-hidden rounded-[26px] border cursor-pointer transition-shadow duration-300 ${
+                className={`snap-start shrink-0 text-left relative overflow-hidden rounded-[28px] h-[212px] cursor-pointer transition-shadow duration-300 ${
                   isFocused
-                    ? 'w-[72%] bg-[var(--bg-surface)] border-[var(--border-strong)] shadow-[0_18px_38px_-14px_rgba(0,0,0,0.22)]'
-                    : 'w-[60%] bg-[var(--bg-surface)] border-[var(--border-subtle)] shadow-xs'
+                    ? 'w-[76%] shadow-[0_20px_40px_-18px_rgba(0,0,0,0.34)]'
+                    : 'w-[58%] shadow-[0_10px_24px_-16px_rgba(0,0,0,0.22)]'
                 }`}
               >
-                <div className="p-2.5 flex flex-col gap-2.5">
-                  <div className="relative overflow-hidden rounded-[20px] h-[164px] w-full">
-                    <ArtworkCover
-                      src={mix.coverUrl ?? null}
-                      alt={mix.name}
-                      roundedClass="rounded-[20px]"
-                      className="w-full h-full"
-                    />
-                    <span className="absolute bottom-2 left-2 px-2.5 py-1 rounded-full text-[10.5px] font-medium bg-black/50 text-white backdrop-blur-md">
-                      {mix.trackIds.length} titres
-                    </span>
-                  </div>
-                  <div className="px-1 pb-1 min-w-0">
-                    <p className="font-display text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                      {mix.name}
-                    </p>
-                    <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
-                      {mix.description}
-                    </p>
-                  </div>
+                <div className="absolute inset-0 pointer-events-none">
+                  <ArtworkCover
+                    src={mix.coverUrl ?? null}
+                    alt={mix.name}
+                    roundedClass="rounded-[28px]"
+                    className="w-full h-full"
+                    priority={idx < 2}
+                  />
+                </div>
+                {/* Rich editorial bottom scrim */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-black/84 via-black/30 to-black/5 pointer-events-none"
+                />
+                <div className="relative z-10 h-full flex flex-col justify-end p-4 min-w-0">
+                  <p className="font-display text-[18px] font-semibold tracking-[-0.02em] text-white leading-tight truncate drop-shadow-xs">
+                    {mix.name}
+                  </p>
+                  <p className="text-[12px] text-white/85 truncate mt-1 leading-snug">
+                    {mix.trackIds.length} titre{mix.trackIds.length > 1 ? 's' : ''} · {mix.description}
+                  </p>
                 </div>
               </motion.button>
             );
           })}
         </div>
 
-        {/* Minimal Material 3 carousel indicator dots (mobile) */}
-        <div className="flex md:hidden items-center justify-center gap-1.5 mt-2" aria-hidden="true">
-          {quickMixes.map((mix, idx) => {
-            const active = idx === activeSlide;
-            return (
+        {/* Dedicated M3 Pull-to-Explore Strip (works reliably via pull-down OR tap!) */}
+        <div
+          className="md:hidden mt-2.5 flex flex-col items-center gap-2 touch-pan-y"
+          onTouchStart={onExploreTouchStart}
+          onTouchMove={onExploreTouchMove}
+          onTouchEnd={onExploreTouchEnd}
+        >
+          {/* Minimal Material 3 carousel indicator dots */}
+          <div className="flex items-center justify-center gap-1.5" aria-hidden="true">
+            {quickMixes.map((mix, idx) => {
+              const active = idx === activeSlide;
+              return (
+                <motion.span
+                  key={mix.id}
+                  animate={{
+                    width: active ? 22 : 6,
+                    opacity: active ? 0.88 : 0.24,
+                  }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                  className="h-1.5 rounded-full bg-[var(--text-primary)]"
+                />
+              );
+            })}
+          </div>
+
+          {extraCategories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCardsExpanded((v) => !v)}
+              data-testid="home-explore-handle"
+              className="w-full py-2 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <span className="h-[3px] w-8 rounded-full bg-[var(--border-strong)] mr-1" aria-hidden="true" />
+              <span>{cardsExpanded ? 'Masquer Explorer' : 'Tirer ou toucher pour Explorer'}</span>
               <motion.span
-                key={mix.id}
-                animate={{
-                  width: active ? 22 : 6,
-                  opacity: active ? 0.9 : 0.25,
-                }}
+                animate={{ rotate: cardsExpanded ? 180 : 0 }}
                 transition={{ type: 'spring', stiffness: 460, damping: 28 }}
-                className="h-1.5 rounded-full bg-[var(--text-primary)]"
-              />
-            );
-          })}
+                className="inline-flex"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </motion.span>
+            </button>
+          )}
         </div>
 
-        {/* Desktop clean expressive grid */}
+        {/* Desktop full-bleed editorial grid */}
         <div className="hidden md:grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {quickMixes.slice(0, 4).map((mix, idx) => (
             <motion.button
@@ -544,79 +331,77 @@ export const HomeView = memo(function HomeView({
               type="button"
               initial={{ opacity: 0, y: 16, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              whileHover={{ y: -6, scale: 1.015 }}
+              whileHover={{ y: -5, scale: 1.015 }}
               whileTap={{ scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 420, damping: 26, delay: idx * 0.04 }}
               onClick={() => onOpenPlaylist(mix)}
-              className="group text-left flex flex-col gap-3 p-3.5 rounded-[26px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:shadow-[0_20px_44px_-20px_rgba(0,0,0,0.2)] transition-shadow duration-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
+              className="group relative text-left overflow-hidden rounded-[26px] aspect-[4/3] shadow-[0_14px_34px_-18px_rgba(0,0,0,0.28)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
             >
-              <div className="relative overflow-hidden rounded-[20px] aspect-square">
+              <div className="absolute inset-0 pointer-events-none">
                 <ArtworkCover
                   src={mix.coverUrl ?? null}
                   alt={mix.name}
-                  roundedClass="rounded-[20px]"
+                  roundedClass="rounded-[26px]"
                   className="w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.06]"
                 />
-                <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-black/48 text-white backdrop-blur-md">
-                  {mix.trackIds.length} titres
-                </span>
               </div>
-              <div className="min-w-0 px-0.5 pb-0.5">
-                <p className="font-display text-[15px] font-semibold text-[var(--text-primary)] truncate">
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-black/84 via-black/26 to-transparent pointer-events-none"
+              />
+              <div className="relative z-10 h-full flex flex-col justify-end p-4 min-w-0">
+                <p className="font-display text-[17px] font-semibold text-white truncate">
                   {mix.name}
                 </p>
-                <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
-                  {mix.description}
+                <p className="text-[12px] text-white/80 truncate mt-0.5">
+                  {mix.trackIds.length} titre{mix.trackIds.length > 1 ? 's' : ''} · {mix.description}
                 </p>
               </div>
             </motion.button>
           ))}
         </div>
 
-        {/* Expressive extra discovery cards (Playlists, Artistes, Genres, Albums) revealed on pull-down */}
+        {/* Tonal Material 3 Expressive 2x2 Bento Discovery Grid (Playlists, Artistes, Genres, Albums) */}
         <AnimatePresence initial={false}>
           {cardsExpanded && extraCategories.length > 0 && (
             <motion.div
               key="extra-discovery-cards"
               data-testid="home-extra-cards"
-              initial={{ opacity: 0, height: 0, y: -12 }}
+              initial={{ opacity: 0, height: 0, y: -10 }}
               animate={{ opacity: 1, height: 'auto', y: 0 }}
-              exit={{ opacity: 0, height: 0, y: -10 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              exit={{ opacity: 0, height: 0, y: -8 }}
+              transition={{ type: 'spring', stiffness: 390, damping: 32 }}
               className="overflow-hidden"
             >
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2.5 md:pt-5">
                 {extraCategories.map((cat, idx) => {
                   const Icon = CATEGORY_ICONS[cat.kind];
+                  const tone = CATEGORY_TONES[cat.kind];
                   return (
                     <motion.button
                       key={cat.id}
                       type="button"
-                      initial={{ opacity: 0, y: 18, scale: 0.92 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      whileTap={{ scale: 0.94 }}
+                      initial={{ opacity: 0, y: 20, scale: 0.86, rotate: idx % 2 === 0 ? -2.2 : 2.2 }}
+                      animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }}
+                      whileTap={{ scale: 0.91 }}
                       transition={{
-                        type: 'spring',
-                        stiffness: 440,
-                        damping: 26,
+                        ...M3_SPRING_BOUNCY,
                         delay: idx * 0.045,
                       }}
                       onClick={() => handleCategoryClick(cat)}
-                      className="flex flex-col gap-2.5 p-3.5 rounded-[24px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-left hover:border-[var(--border-strong)] shadow-[0_10px_28px_-18px_rgba(0,0,0,0.16)] cursor-pointer"
+                      className={`flex flex-col justify-between gap-4 p-4 rounded-[24px] text-left cursor-pointer transition-transform ${tone}`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="h-9 w-9 rounded-2xl bg-[var(--bg-surface-muted)] flex items-center justify-center text-[var(--text-primary)]">
-                          <Icon className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                        <Icon className="h-5 w-5 opacity-85 stroke-[1.9]" aria-hidden="true" />
+                        <span className="font-display text-[20px] font-semibold tabular-nums leading-none opacity-85">
                           {cat.count}
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <p className="font-display text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
+                        <p className="font-display text-[15px] font-semibold leading-tight truncate">
                           {cat.title}
                         </p>
-                        <p className="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                        <p className="text-[11.5px] opacity-70 truncate mt-0.5">
                           {cat.subtitle}
                         </p>
                       </div>
@@ -627,31 +412,27 @@ export const HomeView = memo(function HomeView({
             </motion.div>
           )}
         </AnimatePresence>
-      </motion.section>
+      </section>
 
-      {/* Expressive rounded Recents card — pull down to reveal ALL recently played tracks */}
-      <motion.section
-        style={{ y: recentsPullY }}
-        onPointerDown={onRecentsPointerDown}
-        onPointerMove={onRecentsPointerMove}
-        onPointerUp={onRecentsPointerEnd}
-        onPointerCancel={onRecentsPointerEnd}
-        onLostPointerCapture={onRecentsPointerEnd}
-        className="will-change-transform"
-        data-testid="home-recents-section"
-      >
-        <div className="flex items-center justify-between mb-3.5">
-          <h2 className="font-display text-xl font-semibold tracking-[-0.022em] text-[var(--text-primary)]">
+      {/* Expressive rounded Recents list — tap or pull header to reveal ALL recently played tracks */}
+      <section data-testid="home-recents-section">
+        <div
+          className="flex items-center justify-between mb-3 touch-pan-y"
+          onTouchStart={onRecentsHandleTouchStart}
+          onTouchMove={onRecentsHandleTouchMove}
+          onTouchEnd={onRecentsHandleTouchEnd}
+        >
+          <h2 className="font-display text-[20px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
             Récents
           </h2>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3.5">
             {allRecentTracks.length > 5 && (
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.93 }}
                 onClick={() => setRecentsExpanded((v) => !v)}
                 data-testid="home-recents-expand-btn"
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
               >
                 {recentsExpanded ? 'Réduire' : `Tout (${allRecentTracks.length})`}
                 <motion.span
@@ -667,28 +448,19 @@ export const HomeView = memo(function HomeView({
               type="button"
               whileTap={{ scale: 0.94 }}
               onClick={() => onOpenLibrary()}
-              className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
+              className="text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
             >
               Bibliothèque
             </motion.button>
           </div>
         </div>
 
-        <div
-          className="rounded-[28px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2 divide-y divide-[var(--border-subtle)]"
-        >
-          {visibleRecents.map((track, idx) => {
+        <div className="rounded-[28px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2 divide-y divide-[var(--border-subtle)]">
+          {visibleRecents.map((track) => {
             const active = currentTrack?.id === track.id;
             return (
-              <motion.div
+              <div
                 key={track.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.16,
-                  ease: [0.22, 1, 0.36, 1],
-                  delay: Math.min(idx, 5) * 0.015,
-                }}
                 className={`group flex items-center gap-3 py-2.5 px-2.5 rounded-[20px] transition-colors ${
                   active ? 'bg-[var(--bg-surface-muted)]/75' : 'hover:bg-[var(--bg-surface-muted)]/45'
                 }`}
@@ -717,7 +489,10 @@ export const HomeView = memo(function HomeView({
                       {track.title}
                     </p>
                     <p className="text-[12.5px] text-[var(--text-secondary)] truncate mt-0.5">
-                      {track.artist} · {track.album}
+                      {track.artist}
+                      {track.album && !/^music$/i.test(track.album.trim())
+                        ? ` · ${track.album}`
+                        : ''}
                     </p>
                   </div>
                 </motion.button>
@@ -752,11 +527,11 @@ export const HomeView = memo(function HomeView({
                     />
                   </motion.button>
                 </div>
-              </motion.div>
+              </div>
             );
           })}
         </div>
-      </motion.section>
-    </div>
+      </section>
+    </motion.div>
   );
 });
