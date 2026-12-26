@@ -32,7 +32,10 @@ import {
 } from './utils/onlineLyricsClient';
 import {
   isNativeAndroidMediaAvailable,
+  notifyNativePlaybackState,
   scanDeviceAudioLibrary,
+  setNativeStatusBarStyle,
+  subscribeNativePlaybackActions,
   type ScanStatus,
 } from './utils/localMediaScanner';
 import {
@@ -85,6 +88,23 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
   { id: 'settings', label: 'Paramètres', icon: Settings },
 ];
 
+const NAV_ORDER: Record<NavTab, number> = {
+  home: 0,
+  library: 1,
+  playlists: 2,
+  settings: 3,
+};
+
+interface TucanaWindow extends Window {
+  __tucanaHandleBack?: () => boolean;
+}
+
+const VIEW_VARIANTS = {
+  enter: (dir: number) => ({ opacity: 0, x: dir * 28, scale: 0.985 }),
+  center: { opacity: 1, x: 0, scale: 1 },
+  exit: (dir: number) => ({ opacity: 0, x: dir * -18, scale: 0.99 }),
+};
+
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [tracks, setTracks] = useState<Track[]>(() => loadTracksWithMeta());
@@ -96,7 +116,7 @@ export default function App() {
   );
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [navOriginX, setNavOriginX] = useState<string>('12.5%');
+  const [navDirection, setNavDirection] = useState<1 | -1>(1);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
@@ -141,6 +161,8 @@ export default function App() {
   const shuffleRef = useRef(shuffle);
   const repeatRef = useRef(repeat);
   const autoFetchAttemptedRef = useRef<Set<string>>(new Set());
+  const navHistoryRef = useRef<NavTab[]>([]);
+  const handleBackRef = useRef<() => boolean>(() => false);
 
   const smartPlaylists = useMemo(() => buildSmartPlaylists(tracks), [tracks]);
   const allPlaylists = useMemo(
@@ -170,9 +192,10 @@ export default function App() {
 
   const activeLyricText = useMemo(() => {
     if (!settings.lyricsEnabled || !currentLyrics?.lines.length) return null;
-    const idx = findActiveLyricIndex(currentLyrics.lines, currentTime);
+    const effectiveTime = Math.max(0, currentTime + settings.lyricsOffsetSec);
+    const idx = findActiveLyricIndex(currentLyrics.lines, effectiveTime);
     return currentLyrics.lines[idx]?.text ?? null;
-  }, [settings.lyricsEnabled, currentLyrics, currentTime]);
+  }, [settings.lyricsEnabled, settings.lyricsOffsetSec, currentLyrics, currentTime]);
 
   useEffect(() => {
     currentTrackRef.current = currentTrack;
@@ -224,6 +247,7 @@ export default function App() {
         document.head.appendChild(meta);
       }
       meta.setAttribute('content', color);
+      setNativeStatusBarStyle(isDark);
     };
     apply();
     mq.addEventListener('change', apply);
@@ -499,6 +523,34 @@ export default function App() {
     handleNext,
     handleSeek,
   ]);
+
+  // Native Android ForegroundService notification state sync (keeps screen-off audio alive)
+  useEffect(() => {
+    if (!currentTrack || !settings.systemNotificationsEnabled) return;
+    notifyNativePlaybackState(currentTrack.title, currentTrack.artist, isPlaying);
+  }, [currentTrack, isPlaying, settings.systemNotificationsEnabled]);
+
+  // Native Android notification shade button actions (Prev / Play-Pause / Next / Stop)
+  useEffect(() => {
+    return subscribeNativePlaybackActions((action) => {
+      const active = currentTrackRef.current;
+      if (action === 'next') {
+        handleNext();
+      } else if (action === 'previous') {
+        handlePrev();
+      } else if (action === 'pause' || action === 'stop') {
+        audioEngine.pause();
+        setIsPlaying(false);
+      } else if (action === 'play') {
+        if (active) {
+          void audioEngine.play(active);
+          setIsPlaying(true);
+        }
+      } else if (action === 'toggle') {
+        handleTogglePlay();
+      }
+    });
+  }, [handleNext, handlePrev, handleTogglePlay]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -942,22 +994,95 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isNativeAndroid]);
 
+  const switchTab = useCallback((nextTab: NavTab, clearPlaylist = true) => {
+    setActiveTab((prev) => {
+      if (prev === nextTab) return prev;
+      setNavDirection(NAV_ORDER[nextTab] >= NAV_ORDER[prev] ? 1 : -1);
+      navHistoryRef.current = [...navHistoryRef.current.slice(-11), prev];
+      return nextTab;
+    });
+    if (clearPlaylist && nextTab !== 'playlists') {
+      setSelectedPlaylistId(null);
+    }
+  }, []);
+
+  const handleNavigateBack = useCallback((): boolean => {
+    if (playlistModalOpen) {
+      setPlaylistModalOpen(false);
+      return true;
+    }
+    if (playerOpen) {
+      setPlayerOpen(false);
+      return true;
+    }
+    if (selectedPlaylistId) {
+      setNavDirection(-1);
+      setSelectedPlaylistId(null);
+      return true;
+    }
+    if (activeTab !== 'home') {
+      const history = navHistoryRef.current;
+      const previous = history.pop() ?? 'home';
+      navHistoryRef.current = history;
+      setNavDirection(NAV_ORDER[previous] >= NAV_ORDER[activeTab] ? 1 : -1);
+      setActiveTab(previous);
+      return true;
+    }
+    return false;
+  }, [playlistModalOpen, playerOpen, selectedPlaylistId, activeTab]);
+
+  useEffect(() => {
+    handleBackRef.current = handleNavigateBack;
+  }, [handleNavigateBack]);
+
+  // Register global Android back button interceptor & browser history fallback
+  useEffect(() => {
+    const win = window as TucanaWindow;
+    win.__tucanaHandleBack = () => handleBackRef.current();
+
+    const onPopState = () => {
+      const handled = handleBackRef.current();
+      if (handled) {
+        window.history.pushState({ tucana: true }, '');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      delete win.__tucanaHandleBack;
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, []);
+
+  // Push a lightweight history entry when opening deep UI layers on mobile web/Android
+  useEffect(() => {
+    if (playerOpen || playlistModalOpen || selectedPlaylistId || activeTab !== 'home') {
+      if (typeof window !== 'undefined' && window.history.state?.tucana !== true) {
+        window.history.pushState({ tucana: true }, '');
+      }
+    }
+  }, [playerOpen, playlistModalOpen, selectedPlaylistId, activeTab]);
+
   const handleOpenPlayer = useCallback(() => setPlayerOpen(true), []);
   const handleClosePlayer = useCallback(() => setPlayerOpen(false), []);
-  const handleOpenLibrary = useCallback(() => setActiveTab('library'), []);
+  const handleOpenLibrary = useCallback(() => switchTab('library'), [switchTab]);
   const handleOpenCreateModal = useCallback(() => setPlaylistModalOpen(true), []);
-  const handleOpenPlaylist = useCallback((pl: Playlist) => {
-    setSelectedPlaylistId(pl.id);
-    setActiveTab('playlists');
-  }, []);
+  const handleOpenPlaylist = useCallback(
+    (pl: Playlist) => {
+      setSelectedPlaylistId(pl.id);
+      switchTab('playlists', false);
+    },
+    [switchTab]
+  );
   const handleSelectPlaylist = useCallback((pl: Playlist | null) => {
+    setNavDirection(pl ? 1 : -1);
     setSelectedPlaylistId(pl?.id ?? null);
   }, []);
-  const handleSelectMobileTab = useCallback((tab: NavTab, idx: number) => {
-    setNavOriginX(`${idx * 25 + 12.5}%`);
-    setActiveTab(tab);
-    if (tab !== 'playlists') setSelectedPlaylistId(null);
-  }, []);
+  const handleSelectMobileTab = useCallback(
+    (tab: NavTab, _idx: number) => {
+      switchTab(tab);
+    },
+    [switchTab]
+  );
   const handlePlayFromHome = useCallback(
     (t: Track) => handlePlayTrack(t, tracksRef.current),
     [handlePlayTrack]
@@ -1016,10 +1141,7 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    if (item.id !== 'playlists') setSelectedPlaylistId(null);
-                  }}
+                  onClick={() => switchTab(item.id)}
                   className={`relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'text-[var(--text-primary)] font-semibold'
@@ -1069,26 +1191,20 @@ export default function App() {
               </div>
             </div>
 
-            <AnimatePresence mode="wait" initial={false}>
+            <AnimatePresence mode="wait" initial={false} custom={navDirection}>
               <motion.div
                 key={`${activeTab}-${selectedPlaylistId ?? 'root'}`}
-                style={{ transformOrigin: `${navOriginX} 92%` }}
-                initial={
-                  settings.fluidTransitions
-                    ? { opacity: 0, scale: 0.93, y: 40 }
-                    : { opacity: 0 }
-                }
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={
-                  settings.fluidTransitions
-                    ? { opacity: 0, scale: 0.97, y: 14 }
-                    : { opacity: 0 }
-                }
+                custom={navDirection}
+                variants={settings.fluidTransitions ? VIEW_VARIANTS : undefined}
+                initial={settings.fluidTransitions ? 'enter' : { opacity: 0 }}
+                animate={settings.fluidTransitions ? 'center' : { opacity: 1 }}
+                exit={settings.fluidTransitions ? 'exit' : { opacity: 0 }}
                 transition={
                   settings.fluidTransitions
-                    ? { type: 'spring', stiffness: 420, damping: 34, mass: 0.72 }
-                    : { duration: 0.16 }
+                    ? { type: 'spring', stiffness: 480, damping: 36, mass: 0.62 }
+                    : { duration: 0.14 }
                 }
+                className="will-change-transform"
               >
                 {activeTab === 'home' && (
                   <HomeView
@@ -1219,7 +1335,7 @@ export default function App() {
             setSleepEndAt(min ? Date.now() + min * 60_000 : null);
             showToast(min ? `Minuterie réglée sur ${min} min` : 'Minuterie désactivée');
           }}
-          onOpenSettings={() => setActiveTab('settings')}
+          onOpenSettings={() => switchTab('settings')}
         />
 
         {/* Create playlist / smart playlist modal */}

@@ -3,6 +3,7 @@ package com.tucana.music;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentUris;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -10,6 +11,9 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Size;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -50,12 +54,78 @@ import java.util.Map;
 )
 public class TucanaMediaPlugin extends Plugin {
 
+    @Override
+    public void load() {
+        super.load();
+        TucanaPlaybackService.setActionListener(action -> {
+            JSObject payload = new JSObject();
+            payload.put("action", action);
+            notifyListeners("playbackAction", payload);
+        });
+    }
+
     private String getMediaPermissionAlias() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "audio" : "storage";
     }
 
     private boolean hasMediaPermission() {
         return getPermissionState(getMediaPermissionAlias()) == PermissionState.GRANTED;
+    }
+
+    @PluginMethod
+    public void updatePlaybackState(PluginCall call) {
+        String title = call.getString("title", "Tucana Music");
+        String artist = call.getString("artist", "");
+        boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
+        try {
+            Intent intent = new Intent(getContext(), TucanaPlaybackService.class);
+            intent.setAction(TucanaPlaybackService.ACTION_UPDATE);
+            intent.putExtra(TucanaPlaybackService.EXTRA_TITLE, title);
+            intent.putExtra(TucanaPlaybackService.EXTRA_ARTIST, artist);
+            intent.putExtra(TucanaPlaybackService.EXTRA_PLAYING, isPlaying);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaying) {
+                getContext().startForegroundService(intent);
+            } else {
+                getContext().startService(intent);
+            }
+        } catch (Exception ignored) {
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setStatusBarStyle(PluginCall call) {
+        boolean isDark = Boolean.TRUE.equals(call.getBoolean("isDark", false));
+        getActivity().runOnUiThread(() -> {
+            try {
+                Window window = getActivity().getWindow();
+                View decor = window.getDecorView();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowInsetsController controller = decor.getWindowInsetsController();
+                    if (controller != null) {
+                        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        controller.setSystemBarsAppearance(isDark ? 0 : mask, mask);
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    int flags = decor.getSystemUiVisibility();
+                    if (isDark) {
+                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    } else {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    }
+                    decor.setSystemUiVisibility(flags);
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void moveToBackground(PluginCall call) {
+        getActivity().runOnUiThread(() -> getActivity().moveTaskToBack(true));
+        call.resolve();
     }
 
     @PluginMethod

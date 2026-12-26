@@ -68,17 +68,99 @@ jobs:
         run: |
           mkdir -p android/app/src/main/java/com/tucana/music
           cp android-plugin/TucanaMediaPlugin.java android/app/src/main/java/com/tucana/music/TucanaMediaPlugin.java
+          cp android-plugin/TucanaPlaybackService.java android/app/src/main/java/com/tucana/music/TucanaPlaybackService.java
           cat << 'JAVA' > android/app/src/main/java/com/tucana/music/MainActivity.java
           package com.tucana.music;
 
+          import android.graphics.Color;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.view.View;
+          import android.view.Window;
+          import android.webkit.WebView;
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
+              private int lastTopDp = 0;
+              private int lastBottomDp = 0;
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(TucanaMediaPlugin.class);
                   super.onCreate(savedInstanceState);
+
+                  Window window = getWindow();
+                  WindowCompat.setDecorFitsSystemWindows(window, false);
+                  window.setStatusBarColor(Color.TRANSPARENT);
+                  window.setNavigationBarColor(Color.TRANSPARENT);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      window.setNavigationBarContrastEnforced(false);
+                  }
+
+                  View rootView = window.getDecorView();
+                  ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, windowInsets) -> {
+                      Insets bars = windowInsets.getInsets(
+                          WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                      );
+                      float density = getResources().getDisplayMetrics().density;
+                      int topDp = Math.round(bars.top / Math.max(1f, density));
+                      int bottomDp = Math.round(bars.bottom / Math.max(1f, density));
+                      lastTopDp = Math.max(topDp, 24);
+                      lastBottomDp = bottomDp;
+                      applyInsetsToWebView();
+                      return windowInsets;
+                  });
+
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                          if (wv == null) {
+                              moveTaskToBack(true);
+                              return;
+                          }
+                          wv.evaluateJavascript(
+                              "(function(){return Boolean(window.__tucanaHandleBack && window.__tucanaHandleBack());})()",
+                              value -> {
+                                  if (!"true".equals(value)) {
+                                      runOnUiThread(() -> moveTaskToBack(true));
+                                  }
+                              }
+                          );
+                      }
+                  });
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  applyInsetsToWebView();
+              }
+
+              private void applyInsetsToWebView() {
+                  WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                  if (wv == null) return;
+                  final int top = lastTopDp > 0 ? lastTopDp : getFallbackStatusBarDp();
+                  final int bottom = lastBottomDp;
+                  wv.post(() -> wv.evaluateJavascript(
+                      "document.documentElement.style.setProperty('--android-status-bar','" + top + "px');"
+                          + "document.documentElement.style.setProperty('--android-nav-bar','" + bottom + "px');",
+                      null
+                  ));
+              }
+
+              private int getFallbackStatusBarDp() {
+                  int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+                  if (resId > 0) {
+                      int px = getResources().getDimensionPixelSize(resId);
+                      return Math.max(24, Math.round(px / Math.max(1f, getResources().getDisplayMetrics().density)));
+                  }
+                  return 32;
               }
           }
           JAVA
@@ -105,6 +187,14 @@ jobs:
                   '<application android:requestLegacyExternalStorage="true"',
                   1,
               )
+          service_decl = (
+              '        <service\n'
+              '            android:name=".TucanaPlaybackService"\n'
+              '            android:foregroundServiceType="mediaPlayback"\n'
+              '            android:exported="false" />\n'
+          )
+          if 'TucanaPlaybackService' not in content:
+              content = content.replace("</application>", f"{service_decl}    </application>")
           manifest.write_text(content, encoding="utf-8")
           EOF
 

@@ -2,6 +2,8 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type LyricsMode = 'auto' | 'online' | 'offline';
 
+export type LyricsDisplayStyle = 'karaoke' | 'text';
+
 export type RhythmIntensity = 'subtle' | 'balanced' | 'expressive';
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -86,6 +88,8 @@ export interface AppSettings {
   theme: ThemeMode;
   lyricsEnabled: boolean;
   lyricsMode: LyricsMode;
+  lyricsDisplayStyle: LyricsDisplayStyle;
+  lyricsOffsetSec: number;
   rhythmIntensity: RhythmIntensity;
   autoArtwork: boolean;
   dynamicIslandEnabled: boolean;

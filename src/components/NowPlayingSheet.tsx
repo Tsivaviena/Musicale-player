@@ -39,9 +39,11 @@ import {
   shouldStartSheetDrag,
   type PointerSample,
 } from '../utils/sheetGesture';
+import { audioEngine } from '../utils/audioEngine';
 import { formatDuration } from '../utils/smartPlaylist';
 import { ArtworkCover } from './ArtworkCover';
 import { LyricsView } from './LyricsView';
+import { RhythmVisualizer } from './RhythmVisualizer';
 import { WaveformBars } from './WaveformBars';
 
 interface NowPlayingSheetProps {
@@ -128,6 +130,9 @@ export function NowPlayingSheet({
   const [showAudioMenu, setShowAudioMenu] = useState(false);
 
   const sheetRef = useRef<HTMLDivElement>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const rangeInputRef = useRef<HTMLInputElement | null>(null);
+  const elapsedLabelRef = useRef<HTMLSpanElement | null>(null);
   const dragY = useMotionValue(0);
   const dragStateRef = useRef<{
     active: boolean;
@@ -342,9 +347,44 @@ export function NowPlayingSheet({
     return () => el.removeEventListener('touchmove', onTouchMove);
   }, [open]);
 
+  // Smooth 60fps direct-DOM scrubber & elapsed timer update while player sheet is open
+  useEffect(() => {
+    if (!open || !track) return;
+
+    const applyTime = (t: number, d: number) => {
+      const safeDur = Math.max(1, d);
+      const ratio = Math.max(0, Math.min(1, t / safeDur));
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+      if (rangeInputRef.current && document.activeElement !== rangeInputRef.current) {
+        rangeInputRef.current.value = String(Math.min(safeDur, t));
+      }
+      if (elapsedLabelRef.current) {
+        elapsedLabelRef.current.textContent = formatDuration(t);
+      }
+    };
+
+    if (!isPlaying) {
+      applyTime(currentTime, track.duration);
+      return;
+    }
+
+    let rafId = 0;
+    const loop = () => {
+      const snap = audioEngine.getPlaybackSnapshot();
+      applyTime(snap.currentTime, snap.duration > 0 ? snap.duration : track.duration);
+      rafId = window.requestAnimationFrame(loop);
+    };
+    rafId = window.requestAnimationFrame(loop);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [open, isPlaying, track, currentTime]);
+
   const progress =
     track && track.duration > 0 ? Math.max(0, Math.min(1, currentTime / track.duration)) : 0;
-  const beatScale = isPlaying ? 1 + metrics.beatPulse * 0.022 : 1;
+  const beatScale = isPlaying ? 1 + metrics.beatPulse * 0.024 : 1;
 
   return (
     <AnimatePresence>
@@ -406,9 +446,9 @@ export function NowPlayingSheet({
               {/* Soft artwork-tinted atmospheric wash */}
               <div className="absolute inset-0 ambient-wash pointer-events-none" />
 
-              {/* Subtle Material 3 drag handle affordance */}
+              {/* Subtle Material 3 drag handle affordance safely below Android status bar */}
               <div
-                className="relative z-10 flex justify-center pt-[max(0.55rem,env(safe-area-inset-top))] pb-0.5 shrink-0 cursor-grab active:cursor-grabbing"
+                className="relative z-10 flex justify-center pt-sheet-safe pb-0.5 shrink-0 cursor-grab active:cursor-grabbing"
                 aria-hidden="true"
               >
                 <span className="h-1 w-10 rounded-full bg-[var(--border-strong)] opacity-75" />
@@ -533,28 +573,48 @@ export function NowPlayingSheet({
                 </button>
               </div>
 
-              {/* Scrubber */}
-              <div className="mt-5">
+              {/* Living monochrome rhythm signature */}
+              <RhythmVisualizer
+                isPlaying={isPlaying}
+                trackId={track.id}
+                bpm={track.bpm}
+                className="mt-4"
+              />
+
+              {/* Scrubber with 60fps rAF progress glide */}
+              <div className="mt-2.5">
                 <div className="relative h-5 flex items-center">
                   <div className="w-full h-[3.5px] rounded-full bg-[var(--border-strong)] overflow-hidden">
                     <div
-                      className="h-full bg-[var(--text-primary)] rounded-full origin-left"
-                      style={{ transform: `scaleX(${progress})` }}
+                      ref={progressBarRef}
+                      className="h-full bg-[var(--text-primary)] rounded-full origin-left will-change-transform"
+                      style={{ transform: `scaleX(${progress.toFixed(4)})` }}
                     />
                   </div>
                   <input
+                    ref={rangeInputRef}
                     type="range"
                     aria-label="Position de lecture"
                     min={0}
                     max={Math.max(1, track.duration)}
                     step={0.1}
-                    value={Math.min(track.duration, currentTime)}
-                    onChange={(e) => onSeek(Number(e.target.value))}
+                    defaultValue={Math.min(track.duration, currentTime)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      const ratio = Math.max(0, Math.min(1, val / Math.max(1, track.duration)));
+                      if (progressBarRef.current) {
+                        progressBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+                      }
+                      if (elapsedLabelRef.current) {
+                        elapsedLabelRef.current.textContent = formatDuration(val);
+                      }
+                      onSeek(val);
+                    }}
                     className="tucana-range absolute inset-0 w-full"
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11.5px] font-mono tabular-nums text-[var(--text-muted)] mt-0.5">
-                  <span>{formatDuration(currentTime)}</span>
+                  <span ref={elapsedLabelRef}>{formatDuration(currentTime)}</span>
                   <WaveformBars
                     bars={metrics.bars}
                     count={7}
@@ -717,6 +777,8 @@ export function NowPlayingSheet({
                         lyrics={lyrics}
                         lyricsEnabled={settings.lyricsEnabled}
                         lyricsMode={settings.lyricsMode}
+                        lyricsDisplayStyle={settings.lyricsDisplayStyle}
+                        lyricsOffsetSec={settings.lyricsOffsetSec}
                         rhythmIntensity={settings.rhythmIntensity}
                         currentTime={currentTime}
                         isPlaying={isPlaying}
@@ -729,6 +791,7 @@ export function NowPlayingSheet({
                         onGenerateOffline={onGenerateLyricsOffline}
                         onImportLrc={onImportLrc}
                         onPasteLyrics={onPasteLyrics}
+                        onUpdateLyricsSettings={(patch) => onUpdateSettings(patch)}
                         onOpenSettings={() => {
                           onClose();
                           onOpenSettings();
@@ -810,7 +873,7 @@ export function NowPlayingSheet({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.16 }}
-                className="fixed inset-0 z-50 flex items-end sm:items-start sm:justify-end sm:pt-[max(4.25rem,env(safe-area-inset-top))] sm:pr-6"
+                className="fixed inset-0 z-50 flex items-end sm:items-start sm:justify-end sm:pt-[max(4.25rem,var(--safe-top))] sm:pr-6"
                 role="dialog"
                 aria-modal="true"
                 aria-label="Options audio et minuterie"
@@ -826,7 +889,7 @@ export function NowPlayingSheet({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 18, scale: 0.97 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  className="relative z-10 w-full sm:w-80 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-5 rounded-t-[28px] sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_20px_56px_rgba(0,0,0,0.22)]"
+                  className="relative z-10 w-full sm:w-80 p-5 pb-[max(1.5rem,var(--safe-bottom))] sm:pb-5 rounded-t-[28px] sm:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_20px_56px_rgba(0,0,0,0.22)]"
                 >
                   <div className="flex items-center justify-between mb-4">
                     <p className="text-[14px] font-semibold text-[var(--text-primary)]">

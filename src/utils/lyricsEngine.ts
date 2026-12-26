@@ -101,6 +101,54 @@ export function computeWordProgress(
   return { words, activeWordIndex, lineProgress };
 }
 
+/**
+ * Computes continuous 0..1 karaoke sweep fill ratio for every token in a lyric line.
+ * Weights timing slightly by word length so longer words fill naturally like Apple Music / NetEase karaoke.
+ */
+export function computeKaraokeWordFills(
+  line: LyricLine,
+  nextLine: LyricLine | undefined,
+  effectiveTime: number,
+  trackDuration: number
+): { words: string[]; fills: number[]; lineProgress: number; activeWordIndex: number } {
+  const words = splitLyricTokens(line.text);
+  if (words.length === 0) {
+    return { words: [], fills: [], lineProgress: 0, activeWordIndex: -1 };
+  }
+
+  const naturalEnd = nextLine
+    ? Math.max(line.time + 1.2, nextLine.time)
+    : Math.max(line.time + 4.0, trackDuration);
+  const span = Math.max(1.0, naturalEnd - line.time);
+  // Keep singing window slightly tighter than total gap so the last word completes cleanly before next line
+  const singSpan = Math.min(span, Math.max(0.9, span * 0.92));
+  const rawProgress = (effectiveTime - line.time) / singSpan;
+  const lineProgress = Math.max(0, Math.min(1, rawProgress));
+
+  const weights = words.map((w) => Math.max(1, Math.min(10, w.length + 0.5)));
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
+
+  let acc = 0;
+  let activeWordIndex = -1;
+  const fills = weights.map((w, idx) => {
+    const start = acc / totalWeight;
+    acc += w;
+    const end = acc / totalWeight;
+    const ratio = (lineProgress - start) / Math.max(0.0001, end - start);
+    const clamped = Math.max(0, Math.min(1, ratio));
+    if (clamped > 0 && clamped < 1) {
+      activeWordIndex = idx;
+    }
+    return Number(clamped.toFixed(4));
+  });
+
+  if (effectiveTime >= line.time && activeWordIndex === -1) {
+    activeWordIndex = lineProgress >= 1 ? words.length - 1 : 0;
+  }
+
+  return { words, fills, lineProgress, activeWordIndex };
+}
+
 export function computeEnergyEnvelopeFromBuffer(
   samples: Float32Array,
   buckets = 32

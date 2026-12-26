@@ -1,8 +1,9 @@
 import { memo } from 'react';
 import { motion } from 'framer-motion';
-import { Monitor, Moon, RotateCcw, Sun } from 'lucide-react';
+import { Minus, Monitor, Moon, Plus, RotateCcw, Sun } from 'lucide-react';
 import type {
   AppSettings,
+  LyricsDisplayStyle,
   LyricsMode,
   RhythmIntensity,
   ThemeMode,
@@ -73,6 +74,11 @@ export const SettingsView = memo(function SettingsView({
     { id: 'auto', label: 'Auto' },
     { id: 'online', label: 'En ligne' },
     { id: 'offline', label: 'Hors ligne' },
+  ];
+
+  const lyricsStyles: Array<{ id: LyricsDisplayStyle; label: string }> = [
+    { id: 'karaoke', label: 'Karaoké' },
+    { id: 'text', label: 'Texte' },
   ];
 
   const rhythmOptions: Array<{ id: RhythmIntensity; label: string }> = [
@@ -181,6 +187,84 @@ export const SettingsView = memo(function SettingsView({
                   <span className="relative z-10">{m.label}</span>
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-[14px] font-medium text-[var(--text-primary)]">
+                Affichage des paroles
+              </p>
+              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
+                Karaoké progressif mot à mot ou lecture texte épurée
+              </p>
+            </div>
+            <div className="inline-flex p-1 rounded-full bg-[var(--bg-surface-muted)] self-start">
+              {lyricsStyles.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onUpdate({ lyricsDisplayStyle: st.id })}
+                  className={`relative px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    settings.lyricsDisplayStyle === st.id
+                      ? 'text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {settings.lyricsDisplayStyle === st.id && (
+                    <motion.span
+                      layoutId="lyrics-style-settings-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      className="absolute inset-0 rounded-full bg-[var(--bg-surface)] shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{st.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="py-4 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[14px] font-medium text-[var(--text-primary)]">
+                Synchronisation des paroles
+              </p>
+              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
+                Ajuster l’avance ou le retard de la progression
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                aria-label="Retarder les paroles de 0,5 seconde"
+                onClick={() =>
+                  onUpdate({
+                    lyricsOffsetSec:
+                      Math.round(Math.max(-5, settings.lyricsOffsetSec - 0.5) * 10) / 10,
+                  })
+                }
+                className="h-8 w-8 rounded-full flex items-center justify-center bg-[var(--bg-surface-muted)] text-[var(--text-primary)] cursor-pointer active:scale-92 transition-transform"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[46px] text-center text-xs font-mono tabular-nums text-[var(--text-primary)]">
+                {Math.abs(settings.lyricsOffsetSec) < 0.05
+                  ? '0.0s'
+                  : `${settings.lyricsOffsetSec > 0 ? '+' : ''}${settings.lyricsOffsetSec.toFixed(1)}s`}
+              </span>
+              <button
+                type="button"
+                aria-label="Avancer les paroles de 0,5 seconde"
+                onClick={() =>
+                  onUpdate({
+                    lyricsOffsetSec:
+                      Math.round(Math.min(5, settings.lyricsOffsetSec + 0.5) * 10) / 10,
+                  })
+                }
+                className="h-8 w-8 rounded-full flex items-center justify-center bg-[var(--bg-surface-muted)] text-[var(--text-primary)] cursor-pointer active:scale-92 transition-transform"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 

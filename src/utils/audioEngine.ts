@@ -41,10 +41,62 @@ class TucanaAudioEngine {
   private playbackRate = 1;
   private volume = 0.78;
   private smoothedBeat = 0;
+  private isDirectAudio = false;
   private onEndedCallback: (() => void) | null = null;
+  private visibilityBound = false;
 
-  private ensureContext(): AudioContext | null {
+  private shouldUseDirectElement(url?: string): boolean {
+    if (typeof window === 'undefined') return false;
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    const isNative = Boolean(cap?.isNativePlatform?.());
+    if (!url) return isNative;
+    return (
+      isNative ||
+      url.includes('_capacitor_file_') ||
+      url.includes('_capacitor_content_') ||
+      url.startsWith('content://') ||
+      url.startsWith('file://')
+    );
+  }
+
+  private bindVisibilityResume() {
+    if (this.visibilityBound || typeof document === 'undefined') return;
+    this.visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.isPlaying) {
+        if (this.isLocalMode && this.audioEl && this.audioEl.paused) {
+          void this.audioEl.play().catch(() => {});
+        } else if (!this.isDirectAudio && this.ctx && this.ctx.state === 'suspended') {
+          void this.ctx.resume().catch(() => {});
+        }
+      }
+    });
+  }
+
+  private ensureAudioElement(): HTMLAudioElement | null {
     if (typeof window === 'undefined') return null;
+    this.bindVisibilityResume();
+    if (!this.audioEl) {
+      this.audioEl = new Audio();
+      this.audioEl.preload = 'auto';
+      this.audioEl.setAttribute('playsinline', '');
+      this.audioEl.addEventListener('ended', () => {
+        if (this.isLocalMode && this.onEndedCallback) {
+          this.onEndedCallback();
+        }
+      });
+      this.audioEl.addEventListener('stalled', () => {
+        if (this.isLocalMode && this.isPlaying && this.audioEl?.paused) {
+          void this.audioEl.play().catch(() => {});
+        }
+      });
+    }
+    return this.audioEl;
+  }
+
+  private ensureContext(attachAudioElement = false): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    this.bindVisibilityResume();
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -81,23 +133,19 @@ class TucanaAudioEngine {
       this.applyProfile(this.activeProfile);
     }
 
-    if (!this.audioEl) {
-      this.audioEl = new Audio();
-      this.audioEl.preload = 'metadata';
-      this.audioEl.crossOrigin = 'anonymous';
-      this.audioEl.addEventListener('ended', () => {
-        if (this.isLocalMode && this.onEndedCallback) {
-          this.onEndedCallback();
+    if (attachAudioElement && !this.isDirectAudio) {
+      const el = this.ensureAudioElement();
+      if (el && !this.mediaSource && this.ctx && this.bassFilter) {
+        try {
+          el.crossOrigin = 'anonymous';
+          this.mediaSource = this.ctx.createMediaElementSource(el);
+          this.mediaSource.connect(this.bassFilter);
+          el.volume = 1;
+        } catch {
+          // If Web Audio attachment fails, fall back cleanly to direct element output
+          this.isDirectAudio = true;
+          el.volume = this.volume;
         }
-      });
-    }
-
-    if (this.audioEl && !this.mediaSource && this.ctx && this.bassFilter) {
-      try {
-        this.mediaSource = this.ctx.createMediaElementSource(this.audioEl);
-        this.mediaSource.connect(this.bassFilter);
-      } catch {
-        // Ignore if already attached
       }
     }
 
@@ -124,6 +172,10 @@ class TucanaAudioEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
     }
+    if (this.audioEl) {
+      // Keep element volume at 1 when routed into Web Audio to avoid squaring gain
+      this.audioEl.volume = this.isDirectAudio || !this.mediaSource ? this.volume : 1;
+    }
   }
 
   public setPlaybackRate(rate: number) {
@@ -141,20 +193,31 @@ class TucanaAudioEngine {
 
     if (track.audioUrl) {
       this.isLocalMode = true;
-      const ctx = this.ensureContext();
-      if (this.audioEl) {
-        if (this.audioEl.src !== track.audioUrl) {
-          this.audioEl.src = track.audioUrl;
+      this.isDirectAudio = this.shouldUseDirectElement(track.audioUrl);
+      const el = this.ensureAudioElement();
+      if (el) {
+        if (this.isDirectAudio) {
+          el.removeAttribute('crossorigin');
+          el.volume = this.volume;
+        } else {
+          this.ensureContext(true);
+          el.volume = this.mediaSource ? 1 : this.volume;
         }
-        this.audioEl.currentTime = Math.max(0, startTime);
-        this.audioEl.playbackRate = this.playbackRate;
+        if (el.src !== track.audioUrl) {
+          el.src = track.audioUrl;
+        }
+        el.currentTime = Math.max(0, startTime);
+        el.playbackRate = this.playbackRate;
       }
-      if (this.isPlaying && ctx) {
-        void ctx.resume();
-        void this.audioEl?.play().catch(() => {});
+      if (this.isPlaying) {
+        if (!this.isDirectAudio && this.ctx) {
+          void this.ctx.resume().catch(() => {});
+        }
+        void el?.play().catch(() => {});
       }
     } else {
       this.isLocalMode = false;
+      this.isDirectAudio = false;
       if (this.audioEl) {
         this.audioEl.pause();
       }
@@ -169,7 +232,40 @@ class TucanaAudioEngine {
       this.loadTrack(track, 0);
     }
     this.isPlaying = true;
-    const ctx = this.ensureContext();
+
+    if (this.isLocalMode) {
+      const el = this.ensureAudioElement();
+      if (this.isDirectAudio) {
+        if (el) {
+          el.volume = this.volume;
+          try {
+            await el.play();
+          } catch {
+            // Ignore blocked autoplay
+          }
+        }
+        return;
+      }
+
+      const ctx = this.ensureContext(true);
+      if (ctx && ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          // Browser autoplay policy may hold context until gesture
+        }
+      }
+      if (el) {
+        try {
+          await el.play();
+        } catch {
+          // Ignore blocked autoplay
+        }
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext(false);
     if (ctx && ctx.state === 'suspended') {
       try {
         await ctx.resume();
@@ -177,14 +273,7 @@ class TucanaAudioEngine {
         // Browser autoplay policy may hold context until gesture
       }
     }
-
-    if (this.isLocalMode && this.audioEl) {
-      try {
-        await this.audioEl.play();
-      } catch {
-        // Ignore blocked autoplay
-      }
-    } else if (this.currentTrack) {
+    if (this.currentTrack) {
       this.lastTickMs = performance.now();
       this.startSynthLoop();
     }
@@ -196,6 +285,27 @@ class TucanaAudioEngine {
     if (this.audioEl && this.isLocalMode) {
       this.audioEl.pause();
     }
+  }
+
+  public getPlaybackSnapshot(): {
+    currentTime: number;
+    duration: number;
+    isPlaying: boolean;
+    bpm: number;
+    trackId: string | null;
+  } {
+    const duration = this.currentTrack?.duration || 0;
+    const rawDuration =
+      this.isLocalMode && this.audioEl && Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 0
+        ? this.audioEl.duration
+        : duration;
+    return {
+      currentTime: this.getCurrentTime(),
+      duration: rawDuration,
+      isPlaying: this.isPlaying,
+      bpm: this.currentTrack?.bpm || 90,
+      trackId: this.currentTrack?.id ?? null,
+    };
   }
 
   public seek(seconds: number) {
@@ -417,25 +527,38 @@ class TucanaAudioEngine {
   }
 
   private computeFallbackMetrics(track: Track): AudioMetrics {
-    const t = this.getCurrentTime();
-    const bps = Math.max(1, (track.bpm || 84) / 60);
-    const phase = (t * bps) % 1;
-    const kick = Math.pow(1 - phase, 2.8);
-    const wave = 0.5 + 0.5 * Math.sin(t * 2.1);
+    const t = this.isPlaying ? performance.now() / 1000 : this.getCurrentTime();
+    const trackTime = this.getCurrentTime();
+    const bps = Math.max(1.0, (track.bpm || 92) / 60);
+    const phase = (trackTime * bps) % 1;
+    const kick = Math.pow(1 - phase, 2.4);
+    const snare = Math.pow(Math.max(0, 1 - Math.abs(((trackTime * bps + 0.5) % 1) * 2 - 0.15)), 3.2);
+    const envList = track.energyEnvelope;
+    const envIdx =
+      envList && envList.length > 0
+        ? Math.min(envList.length - 1, Math.floor((trackTime / Math.max(1, track.duration)) * envList.length))
+        : 0;
+    const envBoost = envList && envList.length > 0 ? 0.65 + envList[envIdx] * 0.55 : 0.9;
+    const wave = 0.5 + 0.5 * Math.sin(t * 2.7);
+    const shimmer = 0.5 + 0.5 * Math.sin(t * 5.3 + 1.1);
 
-    this.smoothedBeat = Math.max(kick * 0.9, this.smoothedBeat * 0.86);
+    this.smoothedBeat = Math.max(kick * 0.95 * envBoost, this.smoothedBeat * 0.86);
     const bars = Array.from({ length: 16 }, (_, i) => {
-      const dist = Math.abs(i - 7.5) / 7.5;
-      const harmonic = 0.5 + 0.5 * Math.sin(t * bps * Math.PI + i * 0.55);
-      return Math.max(0.1, Math.min(0.96, (0.24 + kick * 0.45 + harmonic * 0.28) * (1 - dist * 0.42)));
+      const norm = i / 15;
+      const centerCurve = 1 - Math.pow(Math.abs(norm - 0.5) * 1.85, 1.6) * 0.48;
+      const h1 = 0.5 + 0.5 * Math.sin(t * bps * Math.PI * 2 + i * 0.62);
+      const h2 = 0.5 + 0.5 * Math.cos(t * bps * Math.PI * 1.35 - i * 0.95);
+      const h3 = 0.5 + 0.5 * Math.sin(t * 4.8 + i * 1.45);
+      const base = (0.18 + kick * 0.34 + snare * 0.16 + h1 * 0.24 + h2 * 0.16 + h3 * 0.12) * envBoost;
+      return Math.max(0.14, Math.min(0.98, base * centerCurve));
     });
 
     return {
-      energy: 0.28 + kick * 0.35 + wave * 0.14,
-      bass: 0.22 + kick * 0.6,
-      mid: 0.24 + wave * 0.32,
-      treble: 0.18 + Math.abs(Math.sin(t * 3.4)) * 0.25,
-      beatPulse: this.smoothedBeat,
+      energy: Math.min(1, (0.28 + kick * 0.38 + wave * 0.18) * envBoost),
+      bass: Math.min(1, (0.24 + kick * 0.62) * envBoost),
+      mid: Math.min(1, (0.26 + wave * 0.36 + snare * 0.18) * envBoost),
+      treble: Math.min(1, (0.2 + shimmer * 0.34) * envBoost),
+      beatPulse: Math.min(1, this.smoothedBeat),
       bars,
     };
   }

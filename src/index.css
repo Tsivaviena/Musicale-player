@@ -20,6 +20,10 @@
   --ink-control: #1c1c1a;
   --ink-control-text: #f7f7f4;
   --tint-ambient: 210 10% 72%;
+  --android-status-bar: 0px;
+  --android-nav-bar: 0px;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-status-bar, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-nav-bar, 0px));
 }
 
 .dark {
@@ -157,33 +161,62 @@ input {
 }
 
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, var(--safe-bottom));
 }
 
 .pt-safe-top {
-  padding-top: max(1.1rem, calc(env(safe-area-inset-top) + 0.75rem));
+  padding-top: max(1.15rem, calc(var(--safe-top) + 0.75rem));
+}
+
+.pt-sheet-safe {
+  padding-top: max(0.65rem, calc(var(--safe-top) + 0.3rem));
 }
 
 .bottom-dock-safe {
-  bottom: max(18px, calc(env(safe-area-inset-bottom) + 14px));
+  bottom: max(16px, calc(var(--safe-bottom) + 12px));
 }
 
 .m3-dock-surface {
   background: rgba(252, 252, 249, 0.88);
   border: 1px solid rgba(24, 24, 22, 0.08);
   box-shadow:
-    0 18px 44px -10px rgba(0, 0, 0, 0.16),
+    0 20px 46px -12px rgba(0, 0, 0, 0.18),
     0 4px 12px -2px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
 .dark .m3-dock-surface {
-  background: rgba(24, 26, 29, 0.88);
+  background: rgba(24, 26, 29, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow:
-    0 20px 50px -10px rgba(0, 0, 0, 0.62),
-    0 4px 14px -2px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    0 22px 52px -10px rgba(0, 0, 0, 0.65),
+    0 4px 14px -2px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+/* Smooth GPU-composited living rhythm pulse for compact waveform bars */
+@keyframes tucana-eq-bounce {
+  0%, 100% { transform: scaleY(0.26); }
+  25% { transform: scaleY(0.88); }
+  50% { transform: scaleY(0.46); }
+  75% { transform: scaleY(0.98); }
+}
+
+.tucana-eq-bar {
+  animation-name: tucana-eq-bounce;
+  animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+/* Progressive karaoke word sweep using background-clip: text */
+.karaoke-word {
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  will-change: background-position, transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

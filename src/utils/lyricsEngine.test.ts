@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeEnergyEnvelopeFromBuffer,
+  computeKaraokeWordFills,
   computeWordProgress,
   detectTrackLanguage,
   findActiveLyricIndex,
@@ -88,4 +89,27 @@ test('generateOfflineLyrics produces structured non-repeating song lyrics aligne
   for (let i = 1; i < generated.length; i++) {
     assert.ok(generated[i].time > generated[i - 1].time);
   }
+});
+
+test('computeKaraokeWordFills computes continuous weighted sweep ratios per token', () => {
+  const line = { time: 10, text: 'Bonjour tout le monde' };
+  const next = { time: 20, text: 'Suite' };
+
+  const before = computeKaraokeWordFills(line, next, 9.5, 120);
+  assert.equal(before.words.length, 4);
+  assert.ok(before.fills.every((f) => f === 0));
+  assert.equal(before.activeWordIndex, -1);
+
+  const mid = computeKaraokeWordFills(line, next, 14.6, 120);
+  assert.equal(mid.fills[0], 1);
+  assert.ok(mid.fills[1] > 0 && mid.fills[2] < 1);
+  assert.ok(mid.fills[3] <= 0.2);
+
+  const after = computeKaraokeWordFills(line, next, 20, 120);
+  assert.ok(after.fills.every((f) => f === 1));
+  assert.equal(after.activeWordIndex, 3);
+
+  const cjk = computeKaraokeWordFills({ time: 0, text: '夜に駆ける' }, { time: 5, text: '次' }, 2.3, 60);
+  assert.equal(cjk.words.length, 5);
+  assert.ok(cjk.fills[0] === 1 && cjk.fills[4] < 1);
 });

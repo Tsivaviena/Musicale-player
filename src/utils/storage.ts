@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   lyricsEnabled: true,
   lyricsMode: 'auto',
+  lyricsDisplayStyle: 'karaoke',
+  lyricsOffsetSec: 0,
   rhythmIntensity: 'balanced',
   autoArtwork: true,
   dynamicIslandEnabled: true,

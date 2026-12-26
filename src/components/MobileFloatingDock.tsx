@@ -1,7 +1,8 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Home, Library, ListMusic, Pause, Play, Settings, SkipForward } from 'lucide-react';
 import type { AudioMetrics, NavTab, Track } from '../types/music';
+import { audioEngine } from '../utils/audioEngine';
 import { ArtworkCover } from './ArtworkCover';
 import { WaveformBars } from './WaveformBars';
 
@@ -29,7 +30,7 @@ const DOCK_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
  * - Hovers cleanly above the Android system gesture indicator pill.
  * - Fuses the minimized track player seamlessly above the 4 navigation tabs
  *   inside one cohesive frosted capsule surface.
- * - Drives spring-based active pill morphing and instant tactile feedback.
+ * - Runs 60fps rAF hairline progress + expressive spring pill morphing.
  */
 export const MobileFloatingDock = memo(function MobileFloatingDock({
   activeTab,
@@ -42,8 +43,38 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
   onNext,
   onOpenPlayer,
 }: MobileFloatingDockProps) {
-  const progress =
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const initialProgress =
     track && track.duration > 0 ? Math.min(1, Math.max(0, currentTime / track.duration)) : 0;
+
+  useEffect(() => {
+    const el = progressBarRef.current;
+    if (!el || !track) return;
+
+    const updateOnce = () => {
+      const snap = audioEngine.getPlaybackSnapshot();
+      const dur = snap.duration > 0 ? snap.duration : track.duration || 1;
+      const ratio = Math.min(1, Math.max(0, snap.currentTime / dur));
+      el.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    };
+
+    if (!isPlaying) {
+      const ratio =
+        track.duration > 0 ? Math.min(1, Math.max(0, currentTime / track.duration)) : 0;
+      el.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      return;
+    }
+
+    let rafId = 0;
+    const loop = () => {
+      updateOnce();
+      rafId = window.requestAnimationFrame(loop);
+    };
+    rafId = window.requestAnimationFrame(loop);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, track, currentTime]);
 
   return (
     <div
@@ -59,7 +90,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.72 }}
               className="relative"
             >
               <div className="flex items-center gap-2.5 pl-2.5 pr-1.5 pt-2.5 pb-2">
@@ -96,7 +127,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
                 <div className="flex items-center gap-0.5 shrink-0">
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.88 }}
+                    whileTap={{ scale: 0.86 }}
                     onClick={onTogglePlay}
                     aria-label={isPlaying ? 'Mettre en pause' : 'Lire'}
                     className="h-10 w-10 rounded-full flex items-center justify-center bg-[var(--ink-control)] text-[var(--ink-control-text)] shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
@@ -109,7 +140,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
                   </motion.button>
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.88 }}
+                    whileTap={{ scale: 0.86 }}
                     onClick={onNext}
                     aria-label="Piste suivante"
                     className="h-10 w-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -119,18 +150,19 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
                 </div>
               </div>
 
-              {/* Integrated subtle progress hairline dividing player & navigation */}
+              {/* Integrated 60fps progress hairline dividing player & navigation */}
               <div className="mx-3 h-[2px] rounded-full bg-[var(--border-subtle)] overflow-hidden">
                 <div
-                  className="h-full bg-[var(--text-primary)]/75 rounded-full origin-left transition-transform duration-150 ease-linear"
-                  style={{ transform: `scaleX(${progress})` }}
+                  ref={progressBarRef}
+                  className="h-full bg-[var(--text-primary)]/80 rounded-full origin-left will-change-transform"
+                  style={{ transform: `scaleX(${initialProgress.toFixed(4)})` }}
                 />
               </div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Material 3 Navigation row */}
+        {/* Material 3 Expressive Navigation row */}
         <nav
           aria-label="Navigation mobile"
           className="grid grid-cols-4 items-center px-1.5 py-1.5"
@@ -142,7 +174,8 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
               <motion.button
                 key={item.id}
                 type="button"
-                whileTap={{ scale: 0.9 }}
+                whileTap={{ scale: 0.88 }}
+                transition={{ type: 'spring', stiffness: 600, damping: 28 }}
                 onClick={() => onSelectTab(item.id, idx)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[22px] min-h-[52px] cursor-pointer transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] ${
                   active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
@@ -151,27 +184,36 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
                 {active && (
                   <motion.span
                     layoutId="m3-dock-active-pill"
-                    transition={{ type: 'spring', stiffness: 480, damping: 34, mass: 0.72 }}
-                    className="absolute inset-x-1 inset-y-0.5 rounded-[20px] bg-[var(--bg-surface-muted)]"
+                    transition={{ type: 'spring', stiffness: 520, damping: 32, mass: 0.62 }}
+                    className="absolute inset-x-1 inset-y-0.5 rounded-[20px] bg-[var(--bg-surface-muted)] shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                   />
                 )}
                 <motion.span
-                  animate={{ scale: active ? 1.07 : 1, y: active ? -0.5 : 0 }}
-                  transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+                  animate={{
+                    scale: active ? 1.12 : 0.96,
+                    y: active ? -1 : 0,
+                  }}
+                  transition={{ type: 'spring', stiffness: 540, damping: 24, mass: 0.58 }}
                   className="relative z-10 flex items-center justify-center"
                 >
                   <Icon
-                    className={`h-[19px] w-[19px] ${active ? 'stroke-[2.15]' : 'stroke-[1.7]'}`}
+                    className={`h-[19px] w-[19px] ${active ? 'stroke-[2.2]' : 'stroke-[1.65]'}`}
                     aria-hidden="true"
                   />
                 </motion.span>
-                <span
+                <motion.span
+                  animate={{
+                    opacity: active ? 1 : 0.78,
+                    y: active ? -0.5 : 0,
+                    scale: active ? 1.02 : 0.98,
+                  }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
                   className={`relative z-10 text-[10px] leading-none truncate max-w-full px-1 ${
                     active ? 'font-semibold' : 'font-medium'
                   }`}
                 >
                   {item.label}
-                </span>
+                </motion.span>
               </motion.button>
             );
           })}

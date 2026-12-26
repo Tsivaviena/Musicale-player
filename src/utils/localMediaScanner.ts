@@ -18,10 +18,27 @@ export interface NativeMediaItem {
   embeddedLyricsSource?: string | null;
 }
 
+export type NativePlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'stop';
+
+interface PluginListenerHandle {
+  remove: () => Promise<void>;
+}
+
 interface TucanaMediaPluginBridge {
   checkPermissions: () => Promise<{ media?: string }>;
   requestMediaPermission: () => Promise<{ granted: boolean }>;
   scanAudioFiles: () => Promise<{ tracks: NativeMediaItem[]; granted?: boolean }>;
+  updatePlaybackState?: (options: {
+    title: string;
+    artist: string;
+    isPlaying: boolean;
+  }) => Promise<void>;
+  setStatusBarStyle?: (options: { isDark: boolean }) => Promise<void>;
+  moveToBackground?: () => Promise<void>;
+  addListener?: (
+    eventName: 'playbackAction',
+    listener: (event: { action?: NativePlaybackAction }) => void
+  ) => Promise<PluginListenerHandle> | PluginListenerHandle;
 }
 
 interface CapacitorWindow extends Window {
@@ -46,11 +63,91 @@ function getCapacitor(): CapacitorWindow['Capacitor'] | undefined {
   return (window as CapacitorWindow).Capacitor;
 }
 
+export function isNativeAndroidPlatform(): boolean {
+  const cap = getCapacitor();
+  return Boolean(cap?.isNativePlatform?.());
+}
+
 export function isNativeAndroidMediaAvailable(): boolean {
   const cap = getCapacitor();
   return Boolean(
     cap?.isNativePlatform?.() && typeof cap.Plugins?.TucanaMedia?.scanAudioFiles === 'function'
   );
+}
+
+export function notifyNativePlaybackState(
+  title: string,
+  artist: string,
+  isPlaying: boolean
+): void {
+  const plugin = getCapacitor()?.Plugins?.TucanaMedia;
+  if (!isNativeAndroidPlatform() || typeof plugin?.updatePlaybackState !== 'function') return;
+  try {
+    void plugin.updatePlaybackState({ title, artist, isPlaying }).catch(() => {});
+  } catch {
+    // Ignore bridge errors on older APK builds
+  }
+}
+
+export function setNativeStatusBarStyle(isDark: boolean): void {
+  const plugin = getCapacitor()?.Plugins?.TucanaMedia;
+  if (!isNativeAndroidPlatform() || typeof plugin?.setStatusBarStyle !== 'function') return;
+  try {
+    void plugin.setStatusBarStyle({ isDark }).catch(() => {});
+  } catch {
+    // Ignore bridge errors on older APK builds
+  }
+}
+
+export function moveAppToBackground(): void {
+  const plugin = getCapacitor()?.Plugins?.TucanaMedia;
+  if (!isNativeAndroidPlatform() || typeof plugin?.moveToBackground !== 'function') return;
+  try {
+    void plugin.moveToBackground().catch(() => {});
+  } catch {
+    // Ignore bridge errors
+  }
+}
+
+export function subscribeNativePlaybackActions(
+  onAction: (action: NativePlaybackAction) => void
+): () => void {
+  const plugin = getCapacitor()?.Plugins?.TucanaMedia;
+  if (!isNativeAndroidPlatform() || typeof plugin?.addListener !== 'function') {
+    return () => {};
+  }
+
+  let disposed = false;
+  let handle: PluginListenerHandle | null = null;
+
+  try {
+    const maybePromise = plugin.addListener('playbackAction', (event) => {
+      if (event?.action) onAction(event.action);
+    });
+    if (maybePromise && typeof (maybePromise as Promise<PluginListenerHandle>).then === 'function') {
+      void (maybePromise as Promise<PluginListenerHandle>)
+        .then((h) => {
+          if (disposed) {
+            void h.remove().catch(() => {});
+          } else {
+            handle = h;
+          }
+        })
+        .catch(() => {});
+    } else if (maybePromise && typeof (maybePromise as PluginListenerHandle).remove === 'function') {
+      handle = maybePromise as PluginListenerHandle;
+    }
+  } catch {
+    // Ignore on older APK builds without event listener support
+  }
+
+  return () => {
+    disposed = true;
+    if (handle) {
+      void handle.remove().catch(() => {});
+      handle = null;
+    }
+  };
 }
 
 function stableHueFromString(input: string): number {
