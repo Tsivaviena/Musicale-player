@@ -45,7 +45,7 @@ jobs:
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/utils/lyricsEngine.test.ts src/utils/offlineLyricModel.test.ts src/utils/smartPlaylist.test.ts src/utils/sheetGesture.test.ts src/utils/onlineLyricsClient.test.ts
+        run: npx --yes tsx --test src/utils/lyricsEngine.test.ts src/utils/offlineLyricModel.test.ts src/utils/dockMotion.test.ts src/utils/smartPlaylist.test.ts src/utils/sheetGesture.test.ts src/utils/onlineLyricsClient.test.ts
 
       - name: Type check
         run: npm run lint

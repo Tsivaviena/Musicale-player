@@ -5,6 +5,7 @@ import {
   computeVelocityY,
   rubberBandOffset,
   shouldDismissSheet,
+  shouldDismissSheetBidirectional,
   shouldStartSheetDrag,
 } from './sheetGesture';
 
@@ -39,30 +40,44 @@ test('shouldStartSheetDrag locks vertical drag and respects scrollable panes', (
 });
 
 test('shouldDismissSheet distinguishes fast flick, slow deep drag, and snap-back', () => {
-  // Fast short flick dismisses immediately
   assert.equal(shouldDismissSheet(42, 780, 844).dismiss, true);
   assert.equal(shouldDismissSheet(42, 780, 844).reason, 'velocity');
-
-  // Slow deep drag dismisses by distance
   assert.equal(shouldDismissSheet(220, 80, 844).dismiss, true);
   assert.equal(shouldDismissSheet(220, 80, 844).reason, 'distance');
-
-  // Slow short drag snaps back
   assert.equal(shouldDismissSheet(70, 50, 844).dismiss, false);
   assert.equal(shouldDismissSheet(70, 50, 844).reason, 'snap-back');
-
-  // Upward reversal snaps back even after a deep drag
   assert.equal(shouldDismissSheet(240, -600, 844).dismiss, false);
 });
 
-test('computeSheetVisuals smoothly shrinks, rounds corners, and fades backdrop', () => {
+test('shouldDismissSheetBidirectional routes down drags to dock and up drags to hero', () => {
+  const down = shouldDismissSheetBidirectional(190, 120, 844);
+  assert.equal(down.dismiss, true);
+  assert.equal(down.target, 'dock');
+
+  const up = shouldDismissSheetBidirectional(-190, -120, 844);
+  assert.equal(up.dismiss, true);
+  assert.equal(up.target, 'hero');
+
+  const upFlick = shouldDismissSheetBidirectional(-48, -760, 844);
+  assert.equal(upFlick.dismiss, true);
+  assert.equal(upFlick.target, 'hero');
+
+  const stay = shouldDismissSheetBidirectional(30, 40, 844);
+  assert.equal(stay.dismiss, false);
+  assert.equal(stay.target, null);
+});
+
+test('computeSheetVisuals smoothly shrinks, rounds corners, and fades backdrop symmetrically', () => {
   const rest = computeSheetVisuals(0, 844);
   assert.equal(rest.scale, 1);
   assert.equal(rest.borderRadius, 0);
   assert.equal(rest.backdropOpacity, 1);
 
-  const mid = computeSheetVisuals(220, 844);
-  assert.ok(mid.scale < 1 && mid.scale > 0.86);
-  assert.equal(mid.borderRadius, 34);
-  assert.ok(mid.backdropOpacity < 0.6 && mid.backdropOpacity > 0.2);
+  const midDown = computeSheetVisuals(220, 844);
+  const midUp = computeSheetVisuals(-220, 844);
+  assert.ok(midDown.scale < 1 && midDown.scale > 0.86);
+  assert.equal(midDown.scale, midUp.scale);
+  assert.equal(midDown.borderRadius, 34);
+  assert.equal(midUp.borderRadius, 34);
+  assert.ok(midDown.backdropOpacity < 0.6 && midDown.backdropOpacity > 0.2);
 });

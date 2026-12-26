@@ -18,7 +18,25 @@ export interface NativeMediaItem {
   embeddedLyricsSource?: string | null;
 }
 
-export type NativePlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'stop';
+export type NativePlaybackAction =
+  | 'play'
+  | 'pause'
+  | 'toggle'
+  | 'next'
+  | 'previous'
+  | 'stop'
+  | 'seek';
+
+export interface NativePlaybackStatePayload {
+  title: string;
+  artist: string;
+  album?: string;
+  isPlaying: boolean;
+  durationSec?: number;
+  positionSec?: number;
+  playbackRate?: number;
+  artworkDataUrl?: string | null;
+}
 
 interface PluginListenerHandle {
   remove: () => Promise<void>;
@@ -28,16 +46,12 @@ interface TucanaMediaPluginBridge {
   checkPermissions: () => Promise<{ media?: string }>;
   requestMediaPermission: () => Promise<{ granted: boolean }>;
   scanAudioFiles: () => Promise<{ tracks: NativeMediaItem[]; granted?: boolean }>;
-  updatePlaybackState?: (options: {
-    title: string;
-    artist: string;
-    isPlaying: boolean;
-  }) => Promise<void>;
+  updatePlaybackState?: (options: NativePlaybackStatePayload) => Promise<void>;
   setStatusBarStyle?: (options: { isDark: boolean }) => Promise<void>;
   moveToBackground?: () => Promise<void>;
   addListener?: (
     eventName: 'playbackAction',
-    listener: (event: { action?: NativePlaybackAction }) => void
+    listener: (event: { action?: NativePlaybackAction; positionSec?: number }) => void
   ) => Promise<PluginListenerHandle> | PluginListenerHandle;
 }
 
@@ -75,15 +89,11 @@ export function isNativeAndroidMediaAvailable(): boolean {
   );
 }
 
-export function notifyNativePlaybackState(
-  title: string,
-  artist: string,
-  isPlaying: boolean
-): void {
+export function notifyNativePlaybackState(payload: NativePlaybackStatePayload): void {
   const plugin = getCapacitor()?.Plugins?.TucanaMedia;
   if (!isNativeAndroidPlatform() || typeof plugin?.updatePlaybackState !== 'function') return;
   try {
-    void plugin.updatePlaybackState({ title, artist, isPlaying }).catch(() => {});
+    void plugin.updatePlaybackState(payload).catch(() => {});
   } catch {
     // Ignore bridge errors on older APK builds
   }
@@ -110,7 +120,7 @@ export function moveAppToBackground(): void {
 }
 
 export function subscribeNativePlaybackActions(
-  onAction: (action: NativePlaybackAction) => void
+  onAction: (action: NativePlaybackAction, positionSec?: number) => void
 ): () => void {
   const plugin = getCapacitor()?.Plugins?.TucanaMedia;
   if (!isNativeAndroidPlatform() || typeof plugin?.addListener !== 'function') {
@@ -122,7 +132,7 @@ export function subscribeNativePlaybackActions(
 
   try {
     const maybePromise = plugin.addListener('playbackAction', (event) => {
-      if (event?.action) onAction(event.action);
+      if (event?.action) onAction(event.action, event.positionSec);
     });
     if (maybePromise && typeof (maybePromise as Promise<PluginListenerHandle>).then === 'function') {
       void (maybePromise as Promise<PluginListenerHandle>)

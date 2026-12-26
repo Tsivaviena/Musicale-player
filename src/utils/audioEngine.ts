@@ -44,6 +44,12 @@ class TucanaAudioEngine {
   private isDirectAudio = false;
   private onEndedCallback: (() => void) | null = null;
   private visibilityBound = false;
+  private crossfadeEnabled = true;
+  private transitionMultiplier = 1;
+  private fadeRafId: number | null = null;
+  private fadeResolve: (() => void) | null = null;
+  private pauseTimeoutId: number | null = null;
+  private tailFadeStartedForTrackId: string | null = null;
 
   private shouldUseDirectElement(url?: string): boolean {
     if (typeof window === 'undefined') return false;
@@ -167,15 +173,86 @@ class TucanaAudioEngine {
     }
   }
 
-  public setVolume(next: number) {
-    this.volume = Math.max(0, Math.min(1, next));
+  public setCrossfadeEnabled(enabled: boolean) {
+    this.crossfadeEnabled = enabled;
+    if (!enabled) {
+      this.cancelFade();
+      this.transitionMultiplier = 1;
+      this.applyEffectiveVolume();
+    }
+  }
+
+  private applyEffectiveVolume() {
+    const effective = Math.max(0, Math.min(1, this.volume * this.transitionMultiplier));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.03);
     }
     if (this.audioEl) {
       // Keep element volume at 1 when routed into Web Audio to avoid squaring gain
-      this.audioEl.volume = this.isDirectAudio || !this.mediaSource ? this.volume : 1;
+      this.audioEl.volume = this.isDirectAudio || !this.mediaSource ? effective : 1;
     }
+  }
+
+  private cancelFade() {
+    if (this.fadeRafId !== null) {
+      window.cancelAnimationFrame(this.fadeRafId);
+      this.fadeRafId = null;
+    }
+    if (this.pauseTimeoutId !== null) {
+      window.clearTimeout(this.pauseTimeoutId);
+      this.pauseTimeoutId = null;
+    }
+    if (this.fadeResolve) {
+      const done = this.fadeResolve;
+      this.fadeResolve = null;
+      done();
+    }
+  }
+
+  private rampMultiplier(to: number, durationMs: number): Promise<void> {
+    if (typeof window === 'undefined' || durationMs <= 0 || !this.crossfadeEnabled) {
+      this.cancelFade();
+      this.transitionMultiplier = to;
+      this.applyEffectiveVolume();
+      return Promise.resolve();
+    }
+
+    if (this.fadeRafId !== null) {
+      window.cancelAnimationFrame(this.fadeRafId);
+      this.fadeRafId = null;
+    }
+    if (this.fadeResolve) {
+      const prev = this.fadeResolve;
+      this.fadeResolve = null;
+      prev();
+    }
+
+    const from = this.transitionMultiplier;
+    const startMs = performance.now();
+
+    return new Promise((resolve) => {
+      this.fadeResolve = resolve;
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startMs) / durationMs);
+        // Smooth cosine ease for natural perceived loudness
+        const eased = 0.5 - 0.5 * Math.cos(t * Math.PI);
+        this.transitionMultiplier = from + (to - from) * eased;
+        this.applyEffectiveVolume();
+        if (t < 1) {
+          this.fadeRafId = window.requestAnimationFrame(step);
+        } else {
+          this.fadeRafId = null;
+          this.fadeResolve = null;
+          resolve();
+        }
+      };
+      this.fadeRafId = window.requestAnimationFrame(step);
+    });
+  }
+
+  public setVolume(next: number) {
+    this.volume = Math.max(0, Math.min(1, next));
+    this.applyEffectiveVolume();
   }
 
   public setPlaybackRate(rate: number) {
@@ -186,10 +263,18 @@ class TucanaAudioEngine {
   }
 
   public loadTrack(track: Track, startTime = 0) {
+    this.cancelFade();
     this.stopSynthLoop();
+    const isNewTrack = this.currentTrack?.id !== track.id;
     this.currentTrack = track;
+    this.tailFadeStartedForTrackId = null;
     this.synthTime = Math.max(0, startTime);
     this.synthStepIndex = Math.floor(startTime / (60 / Math.max(60, track.bpm)));
+    if (isNewTrack && this.crossfadeEnabled) {
+      this.transitionMultiplier = 0.04;
+    } else {
+      this.transitionMultiplier = 1;
+    }
 
     if (track.audioUrl) {
       this.isLocalMode = true;
@@ -198,10 +283,10 @@ class TucanaAudioEngine {
       if (el) {
         if (this.isDirectAudio) {
           el.removeAttribute('crossorigin');
-          el.volume = this.volume;
+          el.volume = this.volume * this.transitionMultiplier;
         } else {
           this.ensureContext(true);
-          el.volume = this.mediaSource ? 1 : this.volume;
+          el.volume = this.mediaSource ? 1 : this.volume * this.transitionMultiplier;
         }
         if (el.src !== track.audioUrl) {
           el.src = track.audioUrl;
@@ -214,6 +299,9 @@ class TucanaAudioEngine {
           void this.ctx.resume().catch(() => {});
         }
         void el?.play().catch(() => {});
+        if (isNewTrack && this.crossfadeEnabled) {
+          void this.rampMultiplier(1, 680);
+        }
       }
     } else {
       this.isLocalMode = false;
@@ -223,26 +311,39 @@ class TucanaAudioEngine {
       }
       if (this.isPlaying) {
         this.startSynthLoop();
+        if (isNewTrack && this.crossfadeEnabled) {
+          void this.rampMultiplier(1, 680);
+        }
       }
     }
   }
 
-  public async play(track?: Track) {
-    if (track && (!this.currentTrack || this.currentTrack.id !== track.id)) {
+  public async play(track?: Track, isTrackStart = false) {
+    this.cancelFade();
+    const switching = Boolean(track && (!this.currentTrack || this.currentTrack.id !== track.id));
+    if (switching && track) {
       this.loadTrack(track, 0);
     }
     this.isPlaying = true;
+    const fadeInMs = this.crossfadeEnabled ? (switching || isTrackStart ? 680 : 240) : 0;
+    if (fadeInMs > 0) {
+      this.transitionMultiplier = Math.min(this.transitionMultiplier, switching || isTrackStart ? 0.05 : 0.12);
+      this.applyEffectiveVolume();
+    } else {
+      this.transitionMultiplier = 1;
+      this.applyEffectiveVolume();
+    }
 
     if (this.isLocalMode) {
       const el = this.ensureAudioElement();
       if (this.isDirectAudio) {
         if (el) {
-          el.volume = this.volume;
           try {
             await el.play();
           } catch {
             // Ignore blocked autoplay
           }
+          if (fadeInMs > 0) void this.rampMultiplier(1, fadeInMs);
         }
         return;
       }
@@ -261,6 +362,7 @@ class TucanaAudioEngine {
         } catch {
           // Ignore blocked autoplay
         }
+        if (fadeInMs > 0) void this.rampMultiplier(1, fadeInMs);
       }
       return;
     }
@@ -276,11 +378,25 @@ class TucanaAudioEngine {
     if (this.currentTrack) {
       this.lastTickMs = performance.now();
       this.startSynthLoop();
+      if (fadeInMs > 0) void this.rampMultiplier(1, fadeInMs);
     }
   }
 
   public pause() {
     this.isPlaying = false;
+    this.cancelFade();
+    if (this.crossfadeEnabled && ((this.isLocalMode && this.audioEl) || this.masterGain)) {
+      void this.rampMultiplier(0.02, 160).then(() => {
+        if (this.isPlaying) return;
+        this.stopSynthLoop();
+        if (this.audioEl && this.isLocalMode) {
+          this.audioEl.pause();
+        }
+        this.transitionMultiplier = 1;
+        this.applyEffectiveVolume();
+      });
+      return;
+    }
     this.stopSynthLoop();
     if (this.audioEl && this.isLocalMode) {
       this.audioEl.pause();
@@ -324,24 +440,44 @@ class TucanaAudioEngine {
 
   public getCurrentTime(): number {
     if (!this.currentTrack) return 0;
+    let t = 0;
+    let dur = this.currentTrack.duration || 0;
     if (this.isLocalMode && this.audioEl) {
-      return this.audioEl.currentTime || 0;
-    }
-    if (this.isPlaying) {
-      const now = performance.now();
-      if (this.lastTickMs > 0) {
-        const dt = Math.min(0.25, (now - this.lastTickMs) / 1000);
-        this.synthTime += dt * this.playbackRate;
+      t = this.audioEl.currentTime || 0;
+      if (Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 0) {
+        dur = this.audioEl.duration;
       }
-      this.lastTickMs = now;
-      if (this.synthTime >= this.currentTrack.duration) {
-        this.synthTime = this.currentTrack.duration;
-        if (this.onEndedCallback) {
-          this.onEndedCallback();
+    } else {
+      if (this.isPlaying) {
+        const now = performance.now();
+        if (this.lastTickMs > 0) {
+          const dt = Math.min(0.25, (now - this.lastTickMs) / 1000);
+          this.synthTime += dt * this.playbackRate;
+        }
+        this.lastTickMs = now;
+        if (this.synthTime >= this.currentTrack.duration) {
+          this.synthTime = this.currentTrack.duration;
+          if (this.onEndedCallback) {
+            this.onEndedCallback();
+          }
         }
       }
+      t = this.synthTime;
     }
-    return this.synthTime;
+
+    // Smooth end-of-track fade-out so song transitions feel seamless
+    if (this.crossfadeEnabled && this.isPlaying && dur > 12) {
+      const remaining = dur - t;
+      if (remaining <= 2.4 && remaining > 0.05 && this.tailFadeStartedForTrackId !== this.currentTrack.id) {
+        this.tailFadeStartedForTrackId = this.currentTrack.id;
+        void this.rampMultiplier(0.06, Math.max(400, remaining * 920));
+      } else if (remaining > 3.2 && this.tailFadeStartedForTrackId === this.currentTrack.id) {
+        // User scrubbed backward before the tail fade
+        this.tailFadeStartedForTrackId = null;
+        void this.rampMultiplier(1, 220);
+      }
+    }
+    return t;
   }
 
   private startSynthLoop() {

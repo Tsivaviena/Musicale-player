@@ -125,12 +125,54 @@ export function computeSheetVisuals(
   viewportHeight: number
 ): SheetVisualState {
   const safeHeight = Math.max(360, viewportHeight);
-  const clamped = Math.max(0, offsetY);
-  const progress = Math.min(1, clamped / (safeHeight * 0.72));
+  const abs = Math.abs(offsetY);
+  const progress = Math.min(1, abs / (safeHeight * 0.72));
 
   return {
     scale: Number((1 - progress * 0.14).toFixed(4)),
-    borderRadius: Math.round(Math.min(34, clamped * 0.28)),
-    backdropOpacity: Number(Math.max(0, 1 - Math.min(1, clamped / (safeHeight * 0.5))).toFixed(4)),
+    borderRadius: Math.round(Math.min(34, abs * 0.28)),
+    backdropOpacity: Number(Math.max(0, 1 - Math.min(1, abs / (safeHeight * 0.5))).toFixed(4)),
   };
 }
+
+export interface BidirectionalSheetDecision {
+  dismiss: boolean;
+  target: 'dock' | 'hero' | null;
+  reason: 'velocity' | 'distance' | 'snap-back';
+  velocityY: number;
+}
+
+/**
+ * Decides whether releasing NowPlayingSheet minimizes down to the floating dock ('dock')
+ * or glides upward into the top Home Hero card ('hero').
+ */
+export function shouldDismissSheetBidirectional(
+  offsetY: number,
+  velocityY: number,
+  viewportHeight: number
+): BidirectionalSheetDecision {
+  const safeHeight = Math.max(320, viewportHeight);
+  const distanceThreshold = Math.min(165, safeHeight * 0.21);
+  const flickThreshold = 520;
+
+  if (offsetY > 24 && (velocityY >= flickThreshold || offsetY >= distanceThreshold)) {
+    return {
+      dismiss: true,
+      target: 'dock',
+      reason: velocityY >= flickThreshold ? 'velocity' : 'distance',
+      velocityY,
+    };
+  }
+
+  if (offsetY < -24 && (velocityY <= -flickThreshold || offsetY <= -distanceThreshold)) {
+    return {
+      dismiss: true,
+      target: 'hero',
+      reason: velocityY <= -flickThreshold ? 'velocity' : 'distance',
+      velocityY,
+    };
+  }
+
+  return { dismiss: false, target: null, reason: 'snap-back', velocityY };
+}
+

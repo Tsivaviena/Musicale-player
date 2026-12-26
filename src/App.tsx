@@ -31,6 +31,11 @@ import {
   suggestArtworkOnline,
 } from './utils/onlineLyricsClient';
 import {
+  MINI_PLAYER_HIDE_DELAY_MS,
+  resolveTabSwipe,
+  shouldShowMiniPlayer,
+} from './utils/dockMotion';
+import {
   isNativeAndroidMediaAvailable,
   notifyNativePlaybackState,
   scanDeviceAudioLibrary,
@@ -119,7 +124,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [navDirection, setNavDirection] = useState<1 | -1>(1);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [libraryInitialQuery, setLibraryInitialQuery] = useState<string>('');
   const [playerOpen, setPlayerOpen] = useState(false);
+  const [playerOrigin, setPlayerOrigin] = useState<'hero' | 'dock'>('dock');
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
   const [islandDismissed, setIslandDismissed] = useState(false);
 
@@ -132,6 +139,9 @@ export default function App() {
     loadTracksWithMeta().map((t) => t.id)
   );
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasStartedPlayback, setHasStartedPlayback] = useState(false);
+  const [pausedAtMs, setPausedAtMs] = useState<number | null>(null);
+  const [miniPlayerExpiredTick, setMiniPlayerExpiredTick] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [volume, setVolume] = useState(0.78);
   const [shuffle, setShuffle] = useState(false);
@@ -165,6 +175,12 @@ export default function App() {
   const navHistoryRef = useRef<NavTab[]>([]);
   const handleBackRef = useRef<() => boolean>(() => false);
   const offlineSeedRef = useRef<Record<string, number>>({});
+  const tabSwipeRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startTime: number;
+  } | null>(null);
 
   const smartPlaylists = useMemo(() => buildSmartPlaylists(tracks), [tracks]);
   const allPlaylists = useMemo(
@@ -294,7 +310,7 @@ export default function App() {
     });
   }, [currentTrack, settings.autoArtwork]);
 
-  // Sync audio engine EQ & rate
+  // Sync audio engine EQ, rate, crossfade & volume
   useEffect(() => {
     audioEngine.applyProfile(settings.audioProfile);
   }, [settings.audioProfile]);
@@ -304,8 +320,36 @@ export default function App() {
   }, [settings.playbackRate]);
 
   useEffect(() => {
+    audioEngine.setCrossfadeEnabled(settings.crossfadeEnabled);
+  }, [settings.crossfadeEnabled]);
+
+  useEffect(() => {
     audioEngine.setVolume(volume);
   }, [volume]);
+
+  // 10-second grace timer hiding the mini-player above the dock after stopping/pausing
+  useEffect(() => {
+    if (!hasStartedPlayback) return;
+    if (isPlaying) {
+      setPausedAtMs(null);
+      return;
+    }
+    const stamped = pausedAtMs ?? Date.now();
+    if (pausedAtMs === null) {
+      setPausedAtMs(stamped);
+    }
+    const remaining = Math.max(0, MINI_PLAYER_HIDE_DELAY_MS - (Date.now() - stamped));
+    const timer = window.setTimeout(() => {
+      setMiniPlayerExpiredTick((n) => n + 1);
+    }, remaining + 30);
+    return () => window.clearTimeout(timer);
+  }, [hasStartedPlayback, isPlaying, pausedAtMs]);
+
+  const showMiniPlayer = useMemo(() => {
+    // Re-evaluate when timer ticks
+    void miniPlayerExpiredTick;
+    return shouldShowMiniPlayer(hasStartedPlayback, isPlaying, pausedAtMs, Date.now());
+  }, [hasStartedPlayback, isPlaying, pausedAtMs, miniPlayerExpiredTick]);
 
   // Load initial track into audio engine
   useEffect(() => {
@@ -348,11 +392,13 @@ export default function App() {
     if (!nextTrack) return;
 
     setLyricsError(null);
+    setHasStartedPlayback(true);
+    setPausedAtMs(null);
     setCurrentTrackId(nextTrack.id);
     setCurrentTime(0);
     setIslandDismissed(false);
     audioEngine.loadTrack(nextTrack, 0);
-    void audioEngine.play(nextTrack);
+    void audioEngine.play(nextTrack, true);
     setIsPlaying(true);
     setTracks((prev) =>
       prev.map((t) =>
@@ -381,10 +427,12 @@ export default function App() {
     if (!prevTrack) return;
 
     setLyricsError(null);
+    setHasStartedPlayback(true);
+    setPausedAtMs(null);
     setCurrentTrackId(prevTrack.id);
     setCurrentTime(0);
     audioEngine.loadTrack(prevTrack, 0);
-    void audioEngine.play(prevTrack);
+    void audioEngine.play(prevTrack, true);
     setIsPlaying(true);
   }, []);
 
@@ -447,11 +495,13 @@ export default function App() {
         setQueueIds(newQueue.map((t) => t.id));
       }
       setLyricsError(null);
+      setHasStartedPlayback(true);
+      setPausedAtMs(null);
       setIslandDismissed(false);
       setCurrentTrackId(track.id);
       setCurrentTime(0);
       audioEngine.loadTrack(track, 0);
-      void audioEngine.play(track);
+      void audioEngine.play(track, true);
       setIsPlaying(true);
       setTracks((prev) =>
         prev.map((t) =>
@@ -469,8 +519,11 @@ export default function App() {
     if (isPlaying) {
       audioEngine.pause();
       setIsPlaying(false);
+      setPausedAtMs(Date.now());
     } else {
-      void audioEngine.play(currentTrack);
+      setHasStartedPlayback(true);
+      setPausedAtMs(null);
+      void audioEngine.play(currentTrack, false);
       setIsPlaying(true);
       setIslandDismissed(false);
     }
@@ -498,13 +551,27 @@ export default function App() {
         artwork,
       });
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      if (typeof navigator.mediaSession.setPositionState === 'function' && currentTrack.duration > 0) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: currentTrack.duration,
+            playbackRate: isPlaying ? settings.playbackRate : 0,
+            position: Math.max(0, Math.min(currentTrack.duration, audioEngine.getCurrentTime())),
+          });
+        } catch {
+          // Ignore browsers rejecting transient position state
+        }
+      }
       navigator.mediaSession.setActionHandler('play', () => {
+        setHasStartedPlayback(true);
+        setPausedAtMs(null);
         void audioEngine.play(currentTrack);
         setIsPlaying(true);
       });
       navigator.mediaSession.setActionHandler('pause', () => {
         audioEngine.pause();
         setIsPlaying(false);
+        setPausedAtMs(Date.now());
       });
       navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
       navigator.mediaSession.setActionHandler('nexttrack', handleNext);
@@ -521,20 +588,42 @@ export default function App() {
     isPlaying,
     settings.systemNotificationsEnabled,
     settings.autoArtwork,
+    settings.playbackRate,
     handlePrev,
     handleNext,
     handleSeek,
   ]);
 
-  // Native Android ForegroundService notification state sync (keeps screen-off audio alive)
+  // Native Android ForegroundService + MediaSession sync (Quick Settings media player & lockscreen)
   useEffect(() => {
-    if (!currentTrack || !settings.systemNotificationsEnabled) return;
-    notifyNativePlaybackState(currentTrack.title, currentTrack.artist, isPlaying);
-  }, [currentTrack, isPlaying, settings.systemNotificationsEnabled]);
+    if (!currentTrack || !settings.systemNotificationsEnabled || !hasStartedPlayback) return;
+    notifyNativePlaybackState({
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album && !/^music$/i.test(currentTrack.album.trim())
+        ? currentTrack.album
+        : 'Musical',
+      isPlaying,
+      durationSec: currentTrack.duration,
+      positionSec: audioEngine.getCurrentTime(),
+      playbackRate: settings.playbackRate,
+      artworkDataUrl:
+        settings.autoArtwork && currentTrack.artworkUrl?.startsWith('data:image/')
+          ? currentTrack.artworkUrl
+          : null,
+    });
+  }, [
+    currentTrack,
+    isPlaying,
+    hasStartedPlayback,
+    settings.systemNotificationsEnabled,
+    settings.autoArtwork,
+    settings.playbackRate,
+  ]);
 
-  // Native Android notification shade button actions (Prev / Play-Pause / Next / Stop)
+  // Native Android Quick Settings media button & seekbar actions
   useEffect(() => {
-    return subscribeNativePlaybackActions((action) => {
+    return subscribeNativePlaybackActions((action, positionSec) => {
       const active = currentTrackRef.current;
       if (action === 'next') {
         handleNext();
@@ -543,16 +632,21 @@ export default function App() {
       } else if (action === 'pause' || action === 'stop') {
         audioEngine.pause();
         setIsPlaying(false);
+        setPausedAtMs(Date.now());
       } else if (action === 'play') {
         if (active) {
+          setHasStartedPlayback(true);
+          setPausedAtMs(null);
           void audioEngine.play(active);
           setIsPlaying(true);
         }
       } else if (action === 'toggle') {
         handleTogglePlay();
+      } else if (action === 'seek' && typeof positionSec === 'number') {
+        handleSeek(positionSec);
       }
     });
-  }, [handleNext, handlePrev, handleTogglePlay]);
+  }, [handleNext, handlePrev, handleTogglePlay, handleSeek]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1070,9 +1164,28 @@ export default function App() {
     }
   }, [playerOpen, playlistModalOpen, selectedPlaylistId, activeTab]);
 
-  const handleOpenPlayer = useCallback(() => setPlayerOpen(true), []);
-  const handleClosePlayer = useCallback(() => setPlayerOpen(false), []);
-  const handleOpenLibrary = useCallback(() => switchTab('library'), [switchTab]);
+  const handleOpenPlayer = useCallback((origin: 'hero' | 'dock' = 'dock') => {
+    setPlayerOrigin(origin);
+    setPlayerOpen(true);
+  }, []);
+  const handleClosePlayer = useCallback(
+    (target?: 'dock' | 'hero') => {
+      setPlayerOpen(false);
+      if (target === 'hero') {
+        switchTab('home');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [switchTab]
+  );
+  const handleOpenLibrary = useCallback(
+    (initialQuery?: string) => {
+      setLibraryInitialQuery(initialQuery ?? '');
+      switchTab('library');
+    },
+    [switchTab]
+  );
+  const handleOpenPlaylistsTab = useCallback(() => switchTab('playlists'), [switchTab]);
   const handleOpenCreateModal = useCallback(() => setPlaylistModalOpen(true), []);
   const handleOpenPlaylist = useCallback(
     (pl: Playlist) => {
@@ -1094,6 +1207,45 @@ export default function App() {
   const handlePlayFromHome = useCallback(
     (t: Track) => handlePlayTrack(t, tracksRef.current),
     [handlePlayTrack]
+  );
+
+  // Horizontal touch swipe anywhere on the main surface navigates tabs with liquid droplet motion
+  const handleMainTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (playerOpen || playlistModalOpen || e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest('[data-no-tab-swipe="true"], input, textarea, select, [role="slider"]')
+      ) {
+        return;
+      }
+      const touch = e.touches[0];
+      tabSwipeRef.current = {
+        active: true,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: performance.now(),
+      };
+    },
+    [playerOpen, playlistModalOpen]
+  );
+
+  const handleMainTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      const st = tabSwipeRef.current;
+      if (!st?.active) return;
+      st.active = false;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - st.startX;
+      const dy = touch.clientY - st.startY;
+      const dtSec = Math.max(0.016, (performance.now() - st.startTime) / 1000);
+      const nextTab = resolveTabSwipe(activeTab, dx, dy, dx / dtSec);
+      if (nextTab) {
+        switchTab(nextTab);
+      }
+    },
+    [activeTab, switchTab]
   );
 
   const progressRatio =
@@ -1123,12 +1275,18 @@ export default function App() {
           isPlaying={isPlaying}
           metrics={metrics}
           activeLyric={activeLyricText}
-          enabled={settings.dynamicIslandEnabled && !islandDismissed && !playerOpen}
+          enabled={
+            settings.dynamicIslandEnabled &&
+            hasStartedPlayback &&
+            showMiniPlayer &&
+            !islandDismissed &&
+            !playerOpen
+          }
           progressRatio={progressRatio}
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
-          onOpenPlayer={() => setPlayerOpen(true)}
+          onOpenPlayer={() => handleOpenPlayer('hero')}
           onDismiss={() => setIslandDismissed(true)}
         />
 
@@ -1195,10 +1353,12 @@ export default function App() {
           }}
         />
 
-        {/* Main view area */}
+        {/* Main view area with horizontal tab swipe */}
         <main
+          onTouchStart={handleMainTouchStart}
+          onTouchEnd={handleMainTouchEnd}
           className={`flex-1 min-w-0 px-4 sm:px-6 md:px-10 pt-[max(4.4rem,calc(var(--safe-top)+3.85rem))] pb-44 md:pb-28 ${
-            settings.dynamicIslandEnabled && !islandDismissed ? 'md:pt-20' : 'md:pt-10'
+            settings.dynamicIslandEnabled && showMiniPlayer && !islandDismissed ? 'md:pt-20' : 'md:pt-10'
           }`}
         >
           <div className="max-w-5xl mx-auto">
@@ -1213,7 +1373,7 @@ export default function App() {
                 exit={settings.fluidTransitions ? 'exit' : { opacity: 0 }}
                 transition={
                   settings.fluidTransitions
-                    ? { type: 'spring', stiffness: 480, damping: 36, mass: 0.62 }
+                    ? { type: 'spring', stiffness: 460, damping: 34, mass: 0.65 }
                     : { duration: 0.14 }
                 }
                 className="will-change-transform"
@@ -1222,6 +1382,7 @@ export default function App() {
                   <HomeView
                     tracks={tracks}
                     currentTrack={currentTrack}
+                    playlists={allPlaylists}
                     isPlaying={isPlaying}
                     metrics={metrics}
                     smartPlaylists={smartPlaylists}
@@ -1230,6 +1391,7 @@ export default function App() {
                     onToggleFavorite={handleToggleFavorite}
                     onOpenPlaylist={handleOpenPlaylist}
                     onOpenLibrary={handleOpenLibrary}
+                    onOpenPlaylistsTab={handleOpenPlaylistsTab}
                     onOpenPlayer={handleOpenPlayer}
                   />
                 )}
@@ -1243,6 +1405,7 @@ export default function App() {
                     customPlaylists={customPlaylists}
                     scanStatus={scanStatus}
                     isNativeAndroid={isNativeAndroid}
+                    initialQuery={libraryInitialQuery}
                     onPlayTrack={handlePlayTrack}
                     onTogglePlay={handleTogglePlay}
                     onToggleFavorite={handleToggleFavorite}
@@ -1280,36 +1443,41 @@ export default function App() {
           </div>
         </main>
 
-        {/* Persistent compact MiniPlayer */}
-        <MiniPlayer
-          track={currentTrack}
-          isPlaying={isPlaying}
-          currentTime={currentTime}
-          metrics={metrics}
-          volume={volume}
-          onTogglePlay={handleTogglePlay}
-          onNext={handleNext}
-          onToggleFavorite={handleToggleFavorite}
-          onOpenPlayer={handleOpenPlayer}
-          onVolumeChange={setVolume}
-        />
+        {/* Persistent compact MiniPlayer (desktop) */}
+        {showMiniPlayer && (
+          <MiniPlayer
+            track={currentTrack}
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            metrics={metrics}
+            volume={volume}
+            onTogglePlay={handleTogglePlay}
+            onNext={handleNext}
+            onToggleFavorite={handleToggleFavorite}
+            onOpenPlayer={() => handleOpenPlayer('dock')}
+            onVolumeChange={setVolume}
+          />
+        )}
 
-        {/* Unified Material 3 Floating Dock (mobile & Tucana Android) */}
+        {/* Unified Material 3 Floating Dock (mobile & Android) */}
         <MobileFloatingDock
           activeTab={activeTab}
           track={currentTrack}
+          showMiniPlayer={showMiniPlayer}
+          pausedAtMs={pausedAtMs}
           isPlaying={isPlaying}
           currentTime={currentTime}
           metrics={metrics}
           onSelectTab={handleSelectMobileTab}
           onTogglePlay={handleTogglePlay}
           onNext={handleNext}
-          onOpenPlayer={handleOpenPlayer}
+          onOpenPlayer={() => handleOpenPlayer('dock')}
         />
 
         {/* Expandable Now Playing full-screen sheet */}
         <NowPlayingSheet
           open={playerOpen}
+          openOrigin={playerOrigin}
           track={currentTrack}
           queue={queueTracks}
           isPlaying={isPlaying}

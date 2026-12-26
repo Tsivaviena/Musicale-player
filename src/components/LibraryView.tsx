@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDownUp, FolderOpen, Heart, ListPlus, RefreshCw, Search, X } from 'lucide-react';
 import type { AudioMetrics, Playlist, SortField, Track } from '../types/music';
@@ -15,6 +15,7 @@ interface LibraryViewProps {
   customPlaylists: Playlist[];
   scanStatus: ScanStatus;
   isNativeAndroid: boolean;
+  initialQuery?: string;
   onPlayTrack: (track: Track, queue?: Track[]) => void;
   onTogglePlay: () => void;
   onToggleFavorite: (id: string) => void;
@@ -39,6 +40,7 @@ export const LibraryView = memo(function LibraryView({
   customPlaylists,
   scanStatus,
   isNativeAndroid,
+  initialQuery,
   onPlayTrack,
   onTogglePlay,
   onToggleFavorite,
@@ -46,10 +48,16 @@ export const LibraryView = memo(function LibraryView({
   onImportAudio,
   onRescanDevice,
 }: LibraryViewProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [sortField, setSortField] = useState<SortField>('recent');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [menuTrackId, setMenuTrackId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof initialQuery === 'string') {
+      setQuery(initialQuery);
+    }
+  }, [initialQuery]);
 
   const menuTrack = useMemo(
     () => (menuTrackId ? tracks.find((t) => t.id === menuTrackId) ?? null : null),

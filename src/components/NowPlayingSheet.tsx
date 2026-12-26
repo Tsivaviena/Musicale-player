@@ -34,8 +34,7 @@ import type {
 import {
   computeSheetVisuals,
   computeVelocityY,
-  rubberBandOffset,
-  shouldDismissSheet,
+  shouldDismissSheetBidirectional,
   shouldStartSheetDrag,
   type PointerSample,
 } from '../utils/sheetGesture';
@@ -48,6 +47,7 @@ import { WaveformBars } from './WaveformBars';
 
 interface NowPlayingSheetProps {
   open: boolean;
+  openOrigin?: 'hero' | 'dock';
   track: Track | null;
   queue: Track[];
   isPlaying: boolean;
@@ -62,7 +62,7 @@ interface NowPlayingSheetProps {
   lyricsError: string | null;
   isOnline: boolean;
   sleepMinutesLeft: number | null;
-  onClose: () => void;
+  onClose: (target?: 'dock' | 'hero') => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -91,6 +91,7 @@ const EQ_OPTIONS: Array<{ id: AudioProfile; label: string }> = [
 
 export function NowPlayingSheet({
   open,
+  openOrigin = 'dock',
   track,
   queue,
   isPlaying,
@@ -220,21 +221,27 @@ export function NowPlayingSheet({
     if (!wasDragging) return;
 
     const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
-    const decision = shouldDismissSheet(currentOffset, velocityY, vh);
+    const decision = shouldDismissSheetBidirectional(currentOffset, velocityY, vh);
 
-    if (decision.dismiss) {
+    if (decision.dismiss && decision.target) {
       dismissedByGestureRef.current = true;
+      const target = decision.target;
       const isFast = decision.reason === 'velocity';
-      const exitVelocity = isFast ? Math.max(velocityY, 1600) : Math.max(velocityY, 450);
+      const destinationY = target === 'hero' ? -(vh + 24) : vh + 24;
+      const exitVelocity =
+        target === 'hero'
+          ? isFast ? Math.min(velocityY, -1600) : Math.min(velocityY, -450)
+          : isFast ? Math.max(velocityY, 1600) : Math.max(velocityY, 450);
+
       let didClose = false;
       const triggerClose = () => {
         if (didClose) return;
         didClose = true;
-        onClose();
+        onClose(target);
       };
 
       const stopHandle: { current: (() => void) | null } = { current: null };
-      const controls = animate(dragY, vh + 24, {
+      const controls = animate(dragY, destinationY, {
         type: 'spring',
         stiffness: isFast ? 520 : 390,
         damping: isFast ? 46 : 40,
@@ -243,7 +250,7 @@ export function NowPlayingSheet({
         restDelta: 10,
         restSpeed: 120,
         onUpdate: (latest) => {
-          if (latest >= vh * 0.9) {
+          if (target === 'hero' ? latest <= -vh * 0.85 : latest >= vh * 0.85) {
             triggerClose();
             stopHandle.current?.();
           }
@@ -300,18 +307,29 @@ export function NowPlayingSheet({
       const now = performance.now();
 
       if (st.locked === 'undecided') {
-        const decision = shouldStartSheetDrag(
-          deltaX,
-          deltaY,
-          st.startedInScrollable,
-          st.scrollTopAtStart
-        );
-        if (decision === 'cancel') {
-          st.active = false;
-          st.pointerId = null;
-          return;
+        if (st.startedInScrollable) {
+          const decision = shouldStartSheetDrag(
+            deltaX,
+            deltaY,
+            true,
+            st.scrollTopAtStart
+          );
+          if (decision === 'cancel') {
+            st.active = false;
+            st.pointerId = null;
+            return;
+          }
+          if (decision === 'undecided') return;
+        } else {
+          const absX = Math.abs(deltaX);
+          const absY = Math.abs(deltaY);
+          if (absX < 8 && absY < 8) return;
+          if (absX > absY * 0.85) {
+            st.active = false;
+            st.pointerId = null;
+            return;
+          }
         }
-        if (decision === 'undecided') return;
 
         st.locked = 'drag';
         st.startY = e.clientY;
@@ -324,7 +342,8 @@ export function NowPlayingSheet({
       }
 
       const rawOffset = e.clientY - st.startY;
-      dragY.set(rubberBandOffset(rawOffset));
+      // Track 1:1 both downward (to dock) AND upward (to Hero card) outside scroll panes
+      dragY.set(st.startedInScrollable ? Math.max(0, rawOffset) : rawOffset);
       st.samples.push({ y: e.clientY, time: now });
       if (st.samples.length > 10) {
         st.samples.shift();
@@ -412,16 +431,18 @@ export function NowPlayingSheet({
           <motion.div
             initial={
               settings.fluidTransitions
-                ? { opacity: 0, scale: 0.9, y: 110 }
+                ? openOrigin === 'hero'
+                  ? { opacity: 0, scale: 0.9, y: -90 }
+                  : { opacity: 0, scale: 0.9, y: 110 }
                 : { opacity: 0 }
             }
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={
               settings.fluidTransitions
-                ? { type: 'spring', stiffness: 380, damping: 34, mass: 0.78 }
+                ? { type: 'spring', stiffness: 380, damping: 32, mass: 0.78 }
                 : { duration: 0.18 }
             }
-            style={{ transformOrigin: '50% 94%' }}
+            style={{ transformOrigin: openOrigin === 'hero' ? '50% 10%' : '50% 94%' }}
             className="relative h-full w-full"
           >
             <motion.div
@@ -459,7 +480,7 @@ export function NowPlayingSheet({
                 <button
                   type="button"
                   data-no-sheet-drag="true"
-                  onClick={onClose}
+                  onClick={() => onClose('dock')}
                   aria-label="Réduire le lecteur"
                   className="h-11 w-11 -ml-2 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
                 >

@@ -1,14 +1,17 @@
-import { memo, useEffect, useRef } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { memo, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, animate, motion, useMotionValue } from 'framer-motion';
 import { Home, Library, ListMusic, Pause, Play, Settings, SkipForward } from 'lucide-react';
 import type { AudioMetrics, NavTab, Track } from '../types/music';
 import { audioEngine } from '../utils/audioEngine';
+import { computeDropletKeyframes, MINI_PLAYER_HIDE_DELAY_MS } from '../utils/dockMotion';
 import { ArtworkCover } from './ArtworkCover';
 import { WaveformBars } from './WaveformBars';
 
 interface MobileFloatingDockProps {
   activeTab: NavTab;
   track: Track | null;
+  showMiniPlayer: boolean;
+  pausedAtMs: number | null;
   isPlaying: boolean;
   currentTime: number;
   metrics: AudioMetrics;
@@ -26,15 +29,16 @@ const DOCK_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
 ];
 
 /**
- * Unified Material 3 Expressive Floating Capsule Dock for mobile & Tucana Android:
- * - Hovers cleanly above the Android system gesture indicator pill.
- * - Fuses the minimized track player seamlessly above the 4 navigation tabs
- *   inside one cohesive frosted capsule surface.
- * - Runs 60fps rAF hairline progress + expressive spring pill morphing.
+ * Unified Material 3 Expressive Floating Capsule Dock for mobile & Android:
+ * - Shows ONLY the floating dock when no music is active or after 10s stopped.
+ * - Drops the mini-player fluidly directly above the dock when music starts.
+ * - Animates the active tab pill like a liquid water droplet across taps AND swipes.
  */
 export const MobileFloatingDock = memo(function MobileFloatingDock({
   activeTab,
   track,
+  showMiniPlayer,
+  pausedAtMs,
   isPlaying,
   currentTime,
   metrics,
@@ -44,12 +48,54 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
   onOpenPlayer,
 }: MobileFloatingDockProps) {
   const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const pauseGraceBarRef = useRef<HTMLDivElement | null>(null);
+  const activeIdx = Math.max(0, DOCK_ITEMS.findIndex((i) => i.id === activeTab));
+  const prevIdxRef = useRef(activeIdx);
+
+  // Liquid droplet motion values operating smoothly inside the 4-column grid
+  const dropletX = useMotionValue(`${activeIdx * 100}%`);
+  const dropletScaleX = useMotionValue(1);
+  const dropletScaleY = useMotionValue(1);
+  const [dropletRadius, setDropletRadius] = useState('20px');
+
+  useEffect(() => {
+    const prevIdx = prevIdxRef.current;
+    if (prevIdx === activeIdx) return;
+    prevIdxRef.current = activeIdx;
+
+    const frames = computeDropletKeyframes(prevIdx, activeIdx);
+    const moveCtrl = animate(dropletX, `${activeIdx * 100}%`, {
+      type: 'spring',
+      stiffness: 430,
+      damping: 30,
+      mass: 0.72,
+    });
+    const sxCtrl = animate(dropletScaleX, frames.scaleX, {
+      duration: frames.durationSec,
+      ease: [0.22, 1, 0.36, 1],
+    });
+    const syCtrl = animate(dropletScaleY, frames.scaleY, {
+      duration: frames.durationSec,
+      ease: [0.22, 1, 0.36, 1],
+    });
+    setDropletRadius('999px');
+    const t = window.setTimeout(() => setDropletRadius('20px'), Math.round(frames.durationSec * 680));
+
+    return () => {
+      moveCtrl.stop();
+      sxCtrl.stop();
+      syCtrl.stop();
+      window.clearTimeout(t);
+    };
+  }, [activeIdx, dropletX, dropletScaleX, dropletScaleY]);
+
   const initialProgress =
     track && track.duration > 0 ? Math.min(1, Math.max(0, currentTime / track.duration)) : 0;
 
+  // 60fps track progress hairline
   useEffect(() => {
     const el = progressBarRef.current;
-    if (!el || !track) return;
+    if (!el || !track || !showMiniPlayer) return;
 
     const updateOnce = () => {
       const snap = audioEngine.getPlaybackSnapshot();
@@ -74,29 +120,71 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [isPlaying, track, currentTime]);
+  }, [isPlaying, track, currentTime, showMiniPlayer]);
+
+  // Subtle 10-second pause grace countdown bar
+  useEffect(() => {
+    const el = pauseGraceBarRef.current;
+    if (!el) return;
+    if (isPlaying || !showMiniPlayer || pausedAtMs === null) {
+      el.style.transform = 'scaleX(0)';
+      return;
+    }
+    let rafId = 0;
+    const tick = () => {
+      const elapsed = Date.now() - pausedAtMs;
+      const remaining = Math.max(0, 1 - elapsed / MINI_PLAYER_HIDE_DELAY_MS);
+      el.style.transform = `scaleX(${remaining.toFixed(4)})`;
+      if (remaining > 0) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, showMiniPlayer, pausedAtMs]);
 
   return (
     <div
       className="md:hidden fixed left-3.5 right-3.5 bottom-dock-safe z-40 pointer-events-none flex justify-center"
       data-testid="mobile-floating-dock"
+      data-mini-visible={showMiniPlayer ? 'true' : 'false'}
     >
-      <div className="pointer-events-auto w-full max-w-[440px] rounded-[30px] overflow-hidden backdrop-blur-2xl m3-dock-surface">
-        {/* Fused minimized player strip inside the same floating capsule */}
+      <motion.div
+        layout
+        transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.72 }}
+        className="pointer-events-auto w-full max-w-[440px] rounded-[30px] overflow-hidden backdrop-blur-2xl m3-dock-surface"
+      >
+        {/* Expressive drop-down mini-player fused right above the floating dock */}
         <AnimatePresence initial={false}>
-          {track && (
+          {showMiniPlayer && track && (
             <motion.div
               key="dock-mini-player"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.72 }}
-              className="relative"
+              data-testid="dock-mini-player"
+              initial={{ opacity: 0, height: 0, y: -36, scale: 0.9 }}
+              animate={{ opacity: 1, height: 'auto', y: 0, scale: 1 }}
+              exit={{ opacity: 0, height: 0, y: 18, scale: 0.92 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 29, mass: 0.76 }}
+              className="relative overflow-hidden origin-bottom"
             >
+              {/* Subtle 10s pause fade hairline right along top edge */}
+              <div className="absolute top-0 left-3 right-3 h-[2px] rounded-full overflow-hidden pointer-events-none">
+                <div
+                  ref={pauseGraceBarRef}
+                  className="h-full bg-[var(--text-muted)]/45 origin-left will-change-transform"
+                  style={{ transform: 'scaleX(0)' }}
+                />
+              </div>
+
               <div className="flex items-center gap-2.5 pl-2.5 pr-1.5 pt-2.5 pb-2">
                 <motion.button
+                  key={track.id}
                   type="button"
+                  initial={{ opacity: 0.35, y: -14, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
                   whileTap={{ scale: 0.96 }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 30 }}
                   onClick={onOpenPlayer}
                   aria-label={`Ouvrir la lecture en cours : ${track.title} par ${track.artist}`}
                   className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-2xl pr-1 py-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
@@ -127,7 +215,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
                 <div className="flex items-center gap-0.5 shrink-0">
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.86 }}
+                    whileTap={{ scale: 0.85 }}
                     onClick={onTogglePlay}
                     aria-label={isPlaying ? 'Mettre en pause' : 'Lire'}
                     className="h-10 w-10 rounded-full flex items-center justify-center bg-[var(--ink-control)] text-[var(--ink-control-text)] shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
@@ -140,7 +228,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
                   </motion.button>
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.86 }}
+                    whileTap={{ scale: 0.85 }}
                     onClick={onNext}
                     aria-label="Piste suivante"
                     className="h-10 w-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -162,63 +250,78 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
           )}
         </AnimatePresence>
 
-        {/* Material 3 Expressive Navigation row */}
+        {/* Material 3 Expressive Liquid-Droplet Navigation row */}
         <nav
           aria-label="Navigation mobile"
-          className="grid grid-cols-4 items-center px-1.5 py-1.5"
+          className="relative px-1.5 py-1.5"
         >
-          {DOCK_ITEMS.map((item, idx) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <motion.button
-                key={item.id}
-                type="button"
-                whileTap={{ scale: 0.88 }}
-                transition={{ type: 'spring', stiffness: 600, damping: 28 }}
-                onClick={() => onSelectTab(item.id, idx)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[22px] min-h-[52px] cursor-pointer transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] ${
-                  active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="m3-dock-active-pill"
-                    transition={{ type: 'spring', stiffness: 520, damping: 32, mass: 0.62 }}
-                    className="absolute inset-x-1 inset-y-0.5 rounded-[20px] bg-[var(--bg-surface-muted)] shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                  />
-                )}
-                <motion.span
-                  animate={{
-                    scale: active ? 1.12 : 0.96,
-                    y: active ? -1 : 0,
-                  }}
-                  transition={{ type: 'spring', stiffness: 540, damping: 24, mass: 0.58 }}
-                  className="relative z-10 flex items-center justify-center"
-                >
-                  <Icon
-                    className={`h-[19px] w-[19px] ${active ? 'stroke-[2.2]' : 'stroke-[1.65]'}`}
-                    aria-hidden="true"
-                  />
-                </motion.span>
-                <motion.span
-                  animate={{
-                    opacity: active ? 1 : 0.78,
-                    y: active ? -0.5 : 0,
-                    scale: active ? 1.02 : 0.98,
-                  }}
-                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-                  className={`relative z-10 text-[10px] leading-none truncate max-w-full px-1 ${
-                    active ? 'font-semibold' : 'font-medium'
+          {/* Single continuous liquid droplet pill that stretches & morphs between tabs */}
+          <div className="absolute inset-x-1.5 inset-y-1.5 pointer-events-none" aria-hidden="true">
+            <motion.div
+              data-testid="dock-liquid-droplet"
+              style={{
+                width: '25%',
+                height: '100%',
+                x: dropletX,
+                scaleX: dropletScaleX,
+                scaleY: dropletScaleY,
+                borderRadius: dropletRadius,
+                transformOrigin: '50% 50%',
+              }}
+              className="will-change-transform transition-[border-radius] duration-200 px-0.5 py-0.5"
+            >
+              <div className="w-full h-full rounded-[inherit] bg-[var(--bg-surface-muted)] shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_2px_10px_-3px_rgba(0,0,0,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_2px_12px_-3px_rgba(0,0,0,0.4)]" />
+            </motion.div>
+          </div>
+
+          <div className="relative z-10 grid grid-cols-4 items-center">
+            {DOCK_ITEMS.map((item, idx) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <motion.button
+                  key={item.id}
+                  type="button"
+                  whileTap={{ scale: 0.87 }}
+                  transition={{ type: 'spring', stiffness: 600, damping: 28 }}
+                  onClick={() => onSelectTab(item.id, idx)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-[22px] min-h-[52px] cursor-pointer transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] ${
+                    active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
                   }`}
                 >
-                  {item.label}
-                </motion.span>
-              </motion.button>
-            );
-          })}
+                  <motion.span
+                    animate={{
+                      scale: active ? 1.14 : 0.94,
+                      y: active ? -1.5 : 0,
+                    }}
+                    transition={{ type: 'spring', stiffness: 520, damping: 22, mass: 0.56 }}
+                    className="flex items-center justify-center"
+                  >
+                    <Icon
+                      className={`h-[19px] w-[19px] ${active ? 'stroke-[2.25]' : 'stroke-[1.65]'}`}
+                      aria-hidden="true"
+                    />
+                  </motion.span>
+                  <motion.span
+                    animate={{
+                      opacity: active ? 1 : 0.76,
+                      y: active ? -0.5 : 0,
+                      scale: active ? 1.03 : 0.97,
+                    }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 28 }}
+                    className={`text-[10px] leading-none truncate max-w-full px-1 ${
+                      active ? 'font-semibold' : 'font-medium'
+                    }`}
+                  >
+                    {item.label}
+                  </motion.span>
+                </motion.button>
+              );
+            })}
+          </div>
         </nav>
-      </div>
+      </motion.div>
     </div>
   );
 });
