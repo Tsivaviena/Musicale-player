@@ -10,19 +10,25 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Base64;
 
 /**
- * Foreground media playback service with a full Android MediaSession so custom ROMs
- * (LineageOS, Evolution X, Pixel Experience, HyperOS, AOSP 11–15+) display Musical
- * natively in the Quick Settings media player and lockscreen with artwork, seekbar,
- * and transport controls while keeping screen-off playback alive.
+ * Foreground media playback service with an authoritative Android MediaSession so custom ROMs
+ * (LineageOS, Evolution X, Pixel Experience, HyperOS, AOSP 11–15+) stay strictly synchronized
+ * with real audio playback:
+ * - Immediate native state flip on Play/Pause/Stop/Seek (never waits for throttled WebView JS).
+ * - AudioFocus listener pauses MediaSession & notifies JS on calls or competing media apps.
+ * - Explicit STATE_STOPPED + stopSelf on task removal or stop action so progress never ghosts.
  */
 public class TucanaPlaybackService extends Service {
     public static final String CHANNEL_ID = "tucana_playback_channel";
@@ -52,32 +58,90 @@ public class TucanaPlaybackService extends Service {
     }
 
     private static volatile ActionListener actionListener;
+    private static volatile TucanaPlaybackService activeInstance;
+
     private PowerManager.WakeLock wakeLock;
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
     private MediaSession mediaSession;
+
     private String lastTitle = "Musical";
     private String lastArtist = "Lecture locale";
     private String lastAlbum = "Musical";
     private long lastDurationMs = 0L;
     private long lastPositionMs = 0L;
+    private long lastPositionRealtimeMs = 0L;
     private float lastRate = 1f;
     private boolean lastPlaying = false;
     private String lastArtworkKey = "";
     private Bitmap lastArtworkBitmap = null;
 
+    private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            if (focusChange != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && lastPlaying) {
+                applyImmediatePlayingState(false, computeEstimatedPositionMs());
+                dispatchAction(ACTION_PAUSE, -1L);
+            }
+        }
+    };
+
     public static void setActionListener(ActionListener listener) {
         actionListener = listener;
+    }
+
+    /**
+     * Direct in-process state update so Pause/Stop/Seek never get silently dropped
+     * by Android 8+ background startService restrictions.
+     */
+    public static boolean updateFromPlugin(
+        String title,
+        String artist,
+        String album,
+        boolean isPlaying,
+        long durationMs,
+        long positionMs,
+        float playbackRate,
+        String artworkDataUrl
+    ) {
+        TucanaPlaybackService svc = activeInstance;
+        if (svc == null) return false;
+        svc.applyUpdate(title, artist, album, isPlaying, durationMs, positionMs, playbackRate, artworkDataUrl);
+        return true;
+    }
+
+    public static boolean stopFromPlugin() {
+        TucanaPlaybackService svc = activeInstance;
+        if (svc == null) return false;
+        svc.stopPlaybackCompletely(false);
+        return true;
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         ensureChannel();
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Musical::PlaybackWakeLock");
             wakeLock.setReferenceCounted(false);
         }
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         initMediaSession();
+    }
+
+    private synchronized long computeEstimatedPositionMs() {
+        if (!lastPlaying || lastPositionRealtimeMs <= 0L) {
+            return Math.max(0L, lastPositionMs);
+        }
+        long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - lastPositionRealtimeMs);
+        long est = lastPositionMs + Math.round(elapsed * lastRate);
+        if (lastDurationMs > 0L) {
+            est = Math.min(lastDurationMs, est);
+        }
+        return Math.max(0L, est);
     }
 
     private void initMediaSession() {
@@ -98,38 +162,45 @@ public class TucanaPlaybackService extends Service {
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
+                applyImmediatePlayingState(true, computeEstimatedPositionMs());
                 dispatchAction(ACTION_PLAY, -1L);
             }
 
             @Override
             public void onPause() {
+                applyImmediatePlayingState(false, computeEstimatedPositionMs());
                 dispatchAction(ACTION_PAUSE, -1L);
             }
 
             @Override
             public void onSkipToNext() {
+                lastPositionMs = 0L;
+                lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+                updatePlaybackState(lastPlaying, 0L, lastRate);
                 dispatchAction(ACTION_NEXT, -1L);
             }
 
             @Override
             public void onSkipToPrevious() {
+                lastPositionMs = 0L;
+                lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+                updatePlaybackState(lastPlaying, 0L, lastRate);
                 dispatchAction(ACTION_PREV, -1L);
             }
 
             @Override
             public void onSeekTo(long pos) {
-                lastPositionMs = Math.max(0L, pos);
-                updatePlaybackState(lastPlaying, lastPositionMs, lastRate);
-                dispatchAction(ACTION_SEEK, lastPositionMs);
+                long clamped = Math.max(0L, pos);
+                if (lastDurationMs > 0L) clamped = Math.min(lastDurationMs, clamped);
+                lastPositionMs = clamped;
+                lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+                updatePlaybackState(lastPlaying, clamped, lastRate);
+                dispatchAction(ACTION_SEEK, clamped);
             }
 
             @Override
             public void onStop() {
-                dispatchAction(ACTION_STOP, -1L);
-                releaseWakeLock();
-                if (mediaSession != null) mediaSession.setActive(false);
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
+                stopPlaybackCompletely(true);
             }
         });
         mediaSession.setActive(true);
@@ -142,29 +213,215 @@ public class TucanaPlaybackService extends Service {
         }
     }
 
+    private void requestAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (focusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .setOnAudioFocusChangeListener(focusChangeListener)
+                        .build();
+                }
+                audioManager.requestAudioFocus(focusRequest);
+            } else {
+                audioManager.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void abandonAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusChangeListener);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private synchronized void applyImmediatePlayingState(boolean playing, long positionMs) {
+        lastPlaying = playing;
+        lastPositionMs = Math.max(0L, positionMs);
+        lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+
+        if (playing) {
+            requestAudioFocus();
+            acquireWakeLock();
+        } else {
+            abandonAudioFocus();
+            releaseWakeLock();
+        }
+
+        updatePlaybackState(playing, lastPositionMs, lastRate);
+        Notification notification = buildNotification(lastTitle, lastArtist, playing);
+        postOrDetachNotification(notification, playing);
+    }
+
+    private synchronized void stopPlaybackCompletely(boolean notifyJs) {
+        if (notifyJs) {
+            dispatchAction(ACTION_STOP, -1L);
+        }
+        lastPlaying = false;
+        lastPositionMs = computeEstimatedPositionMs();
+        lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+        abandonAudioFocus();
+        releaseWakeLock();
+
+        // Always push explicit STATE_STOPPED (speed = 0) before deactivating session
+        // so custom ROM Quick Settings stop advancing the seekbar immediately.
+        if (mediaSession != null) {
+            PlaybackState stopped = new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_PAUSE)
+                .setState(PlaybackState.STATE_STOPPED, lastPositionMs, 0f, SystemClock.elapsedRealtime())
+                .build();
+            mediaSession.setPlaybackState(stopped);
+            mediaSession.setActive(false);
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Exception ignored) {
+        }
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.cancel(NOTIFICATION_ID);
+        }
+        stopSelf();
+    }
+
+    private void postOrDetachNotification(Notification notification, boolean isPlaying) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        try {
+            if (isPlaying) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                } else {
+                    startForeground(NOTIFICATION_ID, notification);
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_DETACH);
+                } else {
+                    stopForeground(false);
+                }
+                if (nm != null) {
+                    nm.notify(NOTIFICATION_ID, notification);
+                }
+            }
+        } catch (Exception ignored) {
+            if (nm != null) {
+                try {
+                    nm.notify(NOTIFICATION_ID, notification);
+                } catch (Exception ignoredInner) {
+                }
+            }
+        }
+    }
+
+    private synchronized void applyUpdate(
+        String title,
+        String artist,
+        String album,
+        boolean isPlaying,
+        long durationMs,
+        long positionMs,
+        float playbackRate,
+        String artworkData
+    ) {
+        if (title != null && !title.isEmpty()) lastTitle = title;
+        if (artist != null && !artist.isEmpty()) lastArtist = artist;
+        if (album != null && !album.isEmpty()) lastAlbum = album;
+        lastDurationMs = Math.max(0L, durationMs);
+        lastPositionMs = Math.max(0L, positionMs);
+        lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+        lastRate = playbackRate > 0.1f ? playbackRate : 1f;
+        lastPlaying = isPlaying;
+
+        if (artworkData != null && !artworkData.isEmpty()) {
+            String key = artworkData.length() > 64
+                ? artworkData.length() + ":" + artworkData.substring(0, 64)
+                : artworkData;
+            if (!key.equals(lastArtworkKey)) {
+                lastArtworkKey = key;
+                lastArtworkBitmap = decodeArtworkDataUrl(artworkData);
+            }
+        }
+
+        if (isPlaying) {
+            requestAudioFocus();
+            acquireWakeLock();
+        } else {
+            abandonAudioFocus();
+            releaseWakeLock();
+        }
+
+        initMediaSession();
+        if (mediaSession != null && !mediaSession.isActive()) {
+            mediaSession.setActive(true);
+        }
+        updateMetadata();
+        updatePlaybackState(isPlaying, lastPositionMs, lastRate);
+
+        Notification notification = buildNotification(lastTitle, lastArtist, isPlaying);
+        postOrDetachNotification(notification, isPlaying);
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null) return START_STICKY;
+        if (intent == null) return START_NOT_STICKY;
         initMediaSession();
 
         String action = intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            releaseWakeLock();
-            if (mediaSession != null) {
-                mediaSession.setActive(false);
-            }
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            stopPlaybackCompletely(false);
             return START_NOT_STICKY;
         }
 
-        if (ACTION_TOGGLE_PLAY.equals(action)
-            || ACTION_PLAY.equals(action)
-            || ACTION_PAUSE.equals(action)
-            || ACTION_NEXT.equals(action)
-            || ACTION_PREV.equals(action)) {
-            dispatchAction(action, -1L);
+        if (ACTION_TOGGLE_PLAY.equals(action)) {
+            boolean nextPlaying = !lastPlaying;
+            applyImmediatePlayingState(nextPlaying, computeEstimatedPositionMs());
+            dispatchAction(nextPlaying ? ACTION_PLAY : ACTION_PAUSE, -1L);
+            return nextPlaying ? START_STICKY : START_NOT_STICKY;
+        }
+
+        if (ACTION_PLAY.equals(action)) {
+            applyImmediatePlayingState(true, computeEstimatedPositionMs());
+            dispatchAction(ACTION_PLAY, -1L);
             return START_STICKY;
+        }
+
+        if (ACTION_PAUSE.equals(action)) {
+            applyImmediatePlayingState(false, computeEstimatedPositionMs());
+            dispatchAction(ACTION_PAUSE, -1L);
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_NEXT.equals(action) || ACTION_PREV.equals(action)) {
+            lastPositionMs = 0L;
+            lastPositionRealtimeMs = SystemClock.elapsedRealtime();
+            updatePlaybackState(lastPlaying, 0L, lastRate);
+            dispatchAction(action, -1L);
+            return lastPlaying ? START_STICKY : START_NOT_STICKY;
         }
 
         String title = intent.getStringExtra(EXTRA_TITLE);
@@ -176,49 +433,14 @@ public class TucanaPlaybackService extends Service {
         long positionMs = intent.getLongExtra(EXTRA_POSITION_MS, lastPositionMs);
         float playbackRate = intent.getFloatExtra(EXTRA_PLAYBACK_RATE, 1f);
 
-        if (title != null && !title.isEmpty()) lastTitle = title;
-        if (artist != null && !artist.isEmpty()) lastArtist = artist;
-        if (album != null && !album.isEmpty()) lastAlbum = album;
-        lastDurationMs = Math.max(0L, durationMs);
-        lastPositionMs = Math.max(0L, positionMs);
-        lastRate = playbackRate > 0.1f ? playbackRate : 1f;
-        lastPlaying = isPlaying;
+        applyUpdate(title, artist, album, isPlaying, durationMs, positionMs, playbackRate, artworkData);
+        return isPlaying ? START_STICKY : START_NOT_STICKY;
+    }
 
-        if (artworkData != null) {
-            String key = artworkData.length() > 64
-                ? artworkData.length() + ":" + artworkData.substring(0, 64)
-                : artworkData;
-            if (!key.equals(lastArtworkKey)) {
-                lastArtworkKey = key;
-                lastArtworkBitmap = decodeArtworkDataUrl(artworkData);
-            }
-        }
-
-        if (isPlaying) {
-            acquireWakeLock();
-        } else {
-            releaseWakeLock();
-        }
-
-        updateMetadata();
-        updatePlaybackState(isPlaying, lastPositionMs, lastRate);
-
-        if (mediaSession != null && !mediaSession.isActive()) {
-            mediaSession.setActive(true);
-        }
-
-        Notification notification = buildNotification(lastTitle, lastArtist, isPlaying);
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
-        } catch (Exception ignored) {
-            // Avoid crash if system restricts foreground launch during transition
-        }
-
-        return START_STICKY;
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        stopPlaybackCompletely(false);
+        super.onTaskRemoved(rootIntent);
     }
 
     private void updateMetadata() {
@@ -252,7 +474,7 @@ public class TucanaPlaybackService extends Service {
         float speed = isPlaying ? rate : 0f;
         PlaybackState playbackState = new PlaybackState.Builder()
             .setActions(actions)
-            .setState(state, Math.max(0L, positionMs), speed)
+            .setState(state, Math.max(0L, positionMs), speed, SystemClock.elapsedRealtime())
             .build();
         mediaSession.setPlaybackState(playbackState);
     }
@@ -333,6 +555,7 @@ public class TucanaPlaybackService extends Service {
             .setContentText(artist)
             .setSubText(lastAlbum)
             .setContentIntent(contentIntent)
+            .setDeleteIntent(makeActionIntent(ACTION_STOP, 4))
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -372,8 +595,15 @@ public class TucanaPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        activeInstance = null;
+        abandonAudioFocus();
         releaseWakeLock();
         if (mediaSession != null) {
+            PlaybackState stopped = new PlaybackState.Builder()
+                .setActions(0L)
+                .setState(PlaybackState.STATE_STOPPED, lastPositionMs, 0f, SystemClock.elapsedRealtime())
+                .build();
+            mediaSession.setPlaybackState(stopped);
             mediaSession.setActive(false);
             mediaSession.release();
             mediaSession = null;

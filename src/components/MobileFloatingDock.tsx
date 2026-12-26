@@ -66,16 +66,16 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
     const frames = computeDropletKeyframes(prevIdx, activeIdx);
     const moveCtrl = animate(dropletX, `${activeIdx * 100}%`, {
       type: 'spring',
-      stiffness: 430,
-      damping: 30,
-      mass: 0.72,
+      stiffness: 580,
+      damping: 34,
+      mass: 0.56,
     });
     const sxCtrl = animate(dropletScaleX, frames.scaleX, {
-      duration: frames.durationSec,
+      duration: Math.min(0.32, frames.durationSec * 0.72),
       ease: [0.22, 1, 0.36, 1],
     });
     const syCtrl = animate(dropletScaleY, frames.scaleY, {
-      duration: frames.durationSec,
+      duration: Math.min(0.32, frames.durationSec * 0.72),
       ease: [0.22, 1, 0.36, 1],
     });
     setDropletRadius('999px');
@@ -151,10 +151,8 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
       data-testid="mobile-floating-dock"
       data-mini-visible={showMiniPlayer ? 'true' : 'false'}
     >
-      <motion.div
-        layout
-        transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.72 }}
-        className="pointer-events-auto w-full max-w-[440px] rounded-[30px] overflow-hidden backdrop-blur-2xl m3-dock-surface"
+      <div
+        className="pointer-events-auto w-full max-w-[440px] rounded-[30px] overflow-hidden backdrop-blur-md m3-dock-surface"
       >
         {/* Expressive drop-down mini-player fused right above the floating dock */}
         <AnimatePresence initial={false}>
@@ -162,10 +160,10 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
             <motion.div
               key="dock-mini-player"
               data-testid="dock-mini-player"
-              initial={{ opacity: 0, height: 0, y: -36, scale: 0.9 }}
+              initial={{ opacity: 0, height: 0, y: -18, scale: 0.94 }}
               animate={{ opacity: 1, height: 'auto', y: 0, scale: 1 }}
-              exit={{ opacity: 0, height: 0, y: 18, scale: 0.92 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 29, mass: 0.76 }}
+              exit={{ opacity: 0, height: 0, y: 12, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 560, damping: 36, mass: 0.58 }}
               className="relative overflow-hidden origin-bottom"
             >
               {/* Subtle 10s pause fade hairline right along top edge */}
@@ -321,7 +319,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
             })}
           </div>
         </nav>
-      </motion.div>
+      </div>
     </div>
   );
 });

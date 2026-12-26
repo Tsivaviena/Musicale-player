@@ -170,6 +170,7 @@ export function NowPlayingSheet({
     const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
     return computeSheetVisuals(y, vh).backdropOpacity;
   });
+  const sheetTransformOrigin = useTransform(dragY, (y) => (y < 0 ? '50% 6%' : '50% 94%'));
 
   // Reset drag offset & transient audio menu cleanly whenever the sheet toggles
   useEffect(() => {
@@ -323,8 +324,8 @@ export function NowPlayingSheet({
         } else {
           const absX = Math.abs(deltaX);
           const absY = Math.abs(deltaY);
-          if (absX < 8 && absY < 8) return;
-          if (absX > absY * 0.85) {
+          if (absX < 6 && absY < 6) return;
+          if (absX > absY * 0.9) {
             st.active = false;
             st.pointerId = null;
             return;
@@ -439,8 +440,8 @@ export function NowPlayingSheet({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={
               settings.fluidTransitions
-                ? { type: 'spring', stiffness: 380, damping: 32, mass: 0.78 }
-                : { duration: 0.18 }
+                ? { type: 'spring', stiffness: 540, damping: 36, mass: 0.62 }
+                : { duration: 0.12 }
             }
             style={{ transformOrigin: openOrigin === 'hero' ? '50% 10%' : '50% 94%' }}
             className="relative h-full w-full"
@@ -455,9 +456,10 @@ export function NowPlayingSheet({
                 y: dragY,
                 scale: sheetScale,
                 borderRadius: sheetRadius,
-                transformOrigin: '50% 94%',
+                transformOrigin: sheetTransformOrigin,
                 touchAction: mobilePane === 'player' ? 'pan-x' : 'pan-y',
               }}
+              onDragStart={(e) => e.preventDefault()}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={finishDrag}

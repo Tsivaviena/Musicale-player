@@ -94,23 +94,40 @@ public class TucanaMediaPlugin extends Plugin {
         double durationSec = call.getDouble("durationSec", 0.0);
         double positionSec = call.getDouble("positionSec", 0.0);
         double playbackRate = call.getDouble("playbackRate", 1.0);
+        long durationMs = Math.round(Math.max(0.0, durationSec) * 1000.0);
+        long positionMs = Math.round(Math.max(0.0, positionSec) * 1000.0);
+        float rate = (float) Math.max(0.5, Math.min(2.0, playbackRate));
+
         try {
-            Intent intent = new Intent(getContext(), TucanaPlaybackService.class);
-            intent.setAction(TucanaPlaybackService.ACTION_UPDATE);
-            intent.putExtra(TucanaPlaybackService.EXTRA_TITLE, title);
-            intent.putExtra(TucanaPlaybackService.EXTRA_ARTIST, artist);
-            intent.putExtra(TucanaPlaybackService.EXTRA_ALBUM, album);
-            intent.putExtra(TucanaPlaybackService.EXTRA_PLAYING, isPlaying);
-            intent.putExtra(TucanaPlaybackService.EXTRA_DURATION_MS, Math.round(Math.max(0.0, durationSec) * 1000.0));
-            intent.putExtra(TucanaPlaybackService.EXTRA_POSITION_MS, Math.round(Math.max(0.0, positionSec) * 1000.0));
-            intent.putExtra(TucanaPlaybackService.EXTRA_PLAYBACK_RATE, (float) Math.max(0.5, Math.min(2.0, playbackRate)));
-            if (artworkDataUrl != null && artworkDataUrl.startsWith("data:image/")) {
-                intent.putExtra(TucanaPlaybackService.EXTRA_ARTWORK_DATA, artworkDataUrl);
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaying) {
-                getContext().startForegroundService(intent);
-            } else {
-                getContext().startService(intent);
+            // Fast, guaranteed in-process sync when the service is already alive
+            boolean updatedDirectly = TucanaPlaybackService.updateFromPlugin(
+                title,
+                artist,
+                album,
+                isPlaying,
+                durationMs,
+                positionMs,
+                rate,
+                artworkDataUrl
+            );
+            if (!updatedDirectly) {
+                Intent intent = new Intent(getContext(), TucanaPlaybackService.class);
+                intent.setAction(TucanaPlaybackService.ACTION_UPDATE);
+                intent.putExtra(TucanaPlaybackService.EXTRA_TITLE, title);
+                intent.putExtra(TucanaPlaybackService.EXTRA_ARTIST, artist);
+                intent.putExtra(TucanaPlaybackService.EXTRA_ALBUM, album);
+                intent.putExtra(TucanaPlaybackService.EXTRA_PLAYING, isPlaying);
+                intent.putExtra(TucanaPlaybackService.EXTRA_DURATION_MS, durationMs);
+                intent.putExtra(TucanaPlaybackService.EXTRA_POSITION_MS, positionMs);
+                intent.putExtra(TucanaPlaybackService.EXTRA_PLAYBACK_RATE, rate);
+                if (artworkDataUrl != null && artworkDataUrl.startsWith("data:image/")) {
+                    intent.putExtra(TucanaPlaybackService.EXTRA_ARTWORK_DATA, artworkDataUrl);
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaying) {
+                    getContext().startForegroundService(intent);
+                } else if (isPlaying) {
+                    getContext().startService(intent);
+                }
             }
         } catch (Exception ignored) {
         }

@@ -2,7 +2,6 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Disc3 } from 'lucide-react';
 import type { AudioMetrics, Track } from '../types/music';
-import { WaveformBars } from './WaveformBars';
 
 interface ExpressiveHeaderProps {
   currentTrack: Track | null;
@@ -17,14 +16,10 @@ interface ExpressiveHeaderProps {
  * Scroll-reactive Material 3 Expressive mobile header ("Musical"):
  * - Dedicated top status-bar scrim prevents page text from ever colliding with phone status icons.
  * - Automatically glides out on scroll-down for full-screen immersion, and springs back on scroll-up.
- * - Reveals a compact translucent surface & live playing capsule when scrolled or active.
  */
 export const ExpressiveHeader = memo(function ExpressiveHeader({
-  currentTrack,
   isPlaying,
-  metrics,
   activeTabLabel,
-  onOpenPlayer,
   onLogoClick,
 }: ExpressiveHeaderProps) {
   const [visible, setVisible] = useState(true);
@@ -71,8 +66,6 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
           background: scrolled
             ? 'var(--bg-surface-elevated)'
             : 'linear-gradient(to bottom, var(--bg-canvas) 65%, transparent 100%)',
-          backdropFilter: scrolled ? 'blur(18px)' : undefined,
-          WebkitBackdropFilter: scrolled ? 'blur(18px)' : undefined,
         }}
       />
 
@@ -91,9 +84,9 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
         }}
         data-testid="musical-expressive-header"
         data-visible={visible ? 'true' : 'false'}
-        className={`md:hidden fixed left-0 right-0 z-30 px-4 py-2.5 flex items-center justify-between transition-colors duration-300 will-change-transform ${
+        className={`md:hidden fixed left-0 right-0 z-30 px-4 py-2.5 flex items-center justify-between transition-colors duration-200 will-change-transform ${
           scrolled
-            ? 'bg-[var(--bg-surface-elevated)] backdrop-blur-xl border-b border-[var(--border-subtle)] shadow-[0_8px_28px_-14px_rgba(0,0,0,0.12)]'
+            ? 'bg-[var(--bg-surface-elevated)] backdrop-blur-md border-b border-[var(--border-subtle)] shadow-[0_6px_20px_-14px_rgba(0,0,0,0.12)]'
             : 'bg-transparent border-b border-transparent'
         }`}
         style={{
@@ -137,34 +130,6 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
             </AnimatePresence>
           </div>
         </motion.button>
-
-        {/* Expressive compact now-playing shortcut pill */}
-        <AnimatePresence>
-          {currentTrack && isPlaying && (
-            <motion.button
-              key="header-live-pill"
-              type="button"
-              initial={{ opacity: 0, scale: 0.85, x: 10 }}
-              animate={{ opacity: 1, scale: 1, x: 0 }}
-              exit={{ opacity: 0, scale: 0.85, x: 8 }}
-              whileTap={{ scale: 0.92 }}
-              transition={{ type: 'spring', stiffness: 480, damping: 30 }}
-              onClick={onOpenPlayer}
-              aria-label={`Ouvrir ${currentTrack.title}`}
-              className="inline-flex items-center gap-2 pl-2.5 pr-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs text-[var(--text-primary)] cursor-pointer shrink-0 max-w-[148px]"
-            >
-              <WaveformBars
-                bars={metrics.bars}
-                count={3}
-                isPlaying={isPlaying}
-                className="h-3 gap-[2px] text-[var(--text-primary)] shrink-0"
-              />
-              <span className="text-[11px] font-medium truncate">
-                {currentTrack.title}
-              </span>
-            </motion.button>
-          )}
-        </AnimatePresence>
       </motion.header>
     </>
   );

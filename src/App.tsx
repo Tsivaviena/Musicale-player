@@ -31,9 +31,13 @@ import {
   suggestArtworkOnline,
 } from './utils/onlineLyricsClient';
 import {
+  isDockPlayerActive,
+  isFullscreenPlayerActive,
+  isHeroPlayerActive,
   MINI_PLAYER_HIDE_DELAY_MS,
+  resolvePausedSurface,
   resolveTabSwipe,
-  shouldShowMiniPlayer,
+  type PlayerSurface,
 } from './utils/dockMotion';
 import {
   isNativeAndroidMediaAvailable,
@@ -106,9 +110,9 @@ interface TucanaWindow extends Window {
 }
 
 const VIEW_VARIANTS = {
-  enter: (dir: number) => ({ opacity: 0, x: dir * 28, scale: 0.985 }),
-  center: { opacity: 1, x: 0, scale: 1 },
-  exit: (dir: number) => ({ opacity: 0, x: dir * -18, scale: 0.99 }),
+  enter: (dir: number) => ({ opacity: 0, x: dir * 16 }),
+  center: { opacity: 1, x: 0 },
+  exit: (dir: number) => ({ opacity: 0, x: dir * -10 }),
 };
 
 export default function App() {
@@ -125,7 +129,7 @@ export default function App() {
   const [navDirection, setNavDirection] = useState<1 | -1>(1);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [libraryInitialQuery, setLibraryInitialQuery] = useState<string>('');
-  const [playerOpen, setPlayerOpen] = useState(false);
+  const [playerSurface, setPlayerSurface] = useState<PlayerSurface>('none');
   const [playerOrigin, setPlayerOrigin] = useState<'hero' | 'dock'>('dock');
   const [playlistModalOpen, setPlaylistModalOpen] = useState(false);
   const [islandDismissed, setIslandDismissed] = useState(false);
@@ -141,12 +145,11 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasStartedPlayback, setHasStartedPlayback] = useState(false);
   const [pausedAtMs, setPausedAtMs] = useState<number | null>(null);
-  const [miniPlayerExpiredTick, setMiniPlayerExpiredTick] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [volume, setVolume] = useState(0.78);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('all');
-  const [metrics, setMetrics] = useState<AudioMetrics>(EMPTY_METRICS);
+  const metrics = EMPTY_METRICS;
 
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsError, setLyricsError] = useState<string | null>(null);
@@ -171,6 +174,8 @@ export default function App() {
   const tracksRef = useRef<Track[]>(tracks);
   const shuffleRef = useRef(shuffle);
   const repeatRef = useRef(repeat);
+  const isPlayingRef = useRef(isPlaying);
+  const playerSurfaceRef = useRef<PlayerSurface>(playerSurface);
   const autoFetchAttemptedRef = useRef<Set<string>>(new Set());
   const navHistoryRef = useRef<NavTab[]>([]);
   const handleBackRef = useRef<() => boolean>(() => false);
@@ -215,13 +220,19 @@ export default function App() {
     return currentLyrics.lines[idx]?.text ?? null;
   }, [settings.lyricsEnabled, settings.lyricsOffsetSec, currentLyrics, currentTime]);
 
+  const playerOpen = isFullscreenPlayerActive(playerSurface);
+  const showHeroPlayer = isHeroPlayerActive(playerSurface);
+  const showMiniPlayer = isDockPlayerActive(playerSurface);
+
   useEffect(() => {
     currentTrackRef.current = currentTrack;
     queueIdsRef.current = queueIds;
     tracksRef.current = tracks;
     shuffleRef.current = shuffle;
     repeatRef.current = repeat;
-  }, [currentTrack, queueIds, tracks, shuffle, repeat]);
+    isPlayingRef.current = isPlaying;
+    playerSurfaceRef.current = playerSurface;
+  }, [currentTrack, queueIds, tracks, shuffle, repeat, isPlaying, playerSurface]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -327,29 +338,25 @@ export default function App() {
     audioEngine.setVolume(volume);
   }, [volume]);
 
-  // 10-second grace timer hiding the mini-player above the dock after stopping/pausing
+  // 10-second grace timer hiding the dock mini-player back to 'none' after stopping/pausing
   useEffect(() => {
-    if (!hasStartedPlayback) return;
     if (isPlaying) {
       setPausedAtMs(null);
       return;
     }
+    if (playerSurface !== 'dock') return;
     const stamped = pausedAtMs ?? Date.now();
     if (pausedAtMs === null) {
       setPausedAtMs(stamped);
     }
     const remaining = Math.max(0, MINI_PLAYER_HIDE_DELAY_MS - (Date.now() - stamped));
     const timer = window.setTimeout(() => {
-      setMiniPlayerExpiredTick((n) => n + 1);
+      setPlayerSurface((current) =>
+        resolvePausedSurface(current, isPlayingRef.current, stamped, Date.now())
+      );
     }, remaining + 30);
     return () => window.clearTimeout(timer);
-  }, [hasStartedPlayback, isPlaying, pausedAtMs]);
-
-  const showMiniPlayer = useMemo(() => {
-    // Re-evaluate when timer ticks
-    void miniPlayerExpiredTick;
-    return shouldShowMiniPlayer(hasStartedPlayback, isPlaying, pausedAtMs, Date.now());
-  }, [hasStartedPlayback, isPlaying, pausedAtMs, miniPlayerExpiredTick]);
+  }, [playerSurface, isPlaying, pausedAtMs]);
 
   // Load initial track into audio engine
   useEffect(() => {
@@ -394,6 +401,7 @@ export default function App() {
     setLyricsError(null);
     setHasStartedPlayback(true);
     setPausedAtMs(null);
+    setPlayerSurface((cur) => (cur === 'none' ? 'fullscreen' : cur));
     setCurrentTrackId(nextTrack.id);
     setCurrentTime(0);
     setIslandDismissed(false);
@@ -429,6 +437,7 @@ export default function App() {
     setLyricsError(null);
     setHasStartedPlayback(true);
     setPausedAtMs(null);
+    setPlayerSurface((cur) => (cur === 'none' ? 'fullscreen' : cur));
     setCurrentTrackId(prevTrack.id);
     setCurrentTime(0);
     audioEngine.loadTrack(prevTrack, 0);
@@ -436,35 +445,75 @@ export default function App() {
     setIsPlaying(true);
   }, []);
 
+  const syncNativeState = useCallback(
+    (track: Track | null, playing: boolean, positionSec?: number) => {
+      if (!track || !settings.systemNotificationsEnabled) return;
+      notifyNativePlaybackState({
+        title: track.title,
+        artist: track.artist,
+        album:
+          track.album && !/^music$/i.test(track.album.trim()) ? track.album : 'Musical',
+        isPlaying: playing,
+        durationSec: track.duration,
+        positionSec: Math.max(0, positionSec ?? audioEngine.getCurrentTime()),
+        playbackRate: settings.playbackRate,
+        artworkDataUrl:
+          settings.autoArtwork && track.artworkUrl?.startsWith('data:image/')
+            ? track.artworkUrl
+            : null,
+      });
+    },
+    [settings.systemNotificationsEnabled, settings.playbackRate, settings.autoArtwork]
+  );
+
   useEffect(() => {
     audioEngine.setOnEnded(handleNext);
     return () => audioEngine.setOnEnded(null);
   }, [handleNext]);
 
-  // Smooth audio metrics & time ticker (~24–30Hz updates)
+  // Listen for real HTMLAudioElement external pauses (calls, headphones unplugged, audio errors)
   useEffect(() => {
-    let rafId = 0;
-    let lastEmit = 0;
-
-    const loop = (ts: number) => {
-      if (isPlaying && ts - lastEmit >= 75) {
-        lastEmit = ts;
-        setCurrentTime(audioEngine.getCurrentTime());
-        setMetrics(audioEngine.getMetrics());
+    audioEngine.setOnPlayStateChange((playing) => {
+      setIsPlaying(playing);
+      if (playing) {
+        setPausedAtMs(null);
+        setHasStartedPlayback(true);
+      } else {
+        setPausedAtMs(Date.now());
       }
-      rafId = window.requestAnimationFrame(loop);
-    };
+      syncNativeState(currentTrackRef.current, playing);
+    });
+    return () => audioEngine.setOnPlayStateChange(null);
+  }, [syncNativeState]);
 
-    if (isPlaying) {
-      rafId = window.requestAnimationFrame(loop);
-    } else {
-      setMetrics(EMPTY_METRICS);
-    }
-
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+  // Reconcile UI state whenever the app returns from background
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const snap = audioEngine.getPlaybackSnapshot();
+      setCurrentTime(snap.currentTime);
+      if (snap.isPlaying !== isPlayingRef.current) {
+        setIsPlaying(snap.isPlaying);
+        if (!snap.isPlaying) setPausedAtMs(Date.now());
+        syncNativeState(currentTrackRef.current, snap.isPlaying, snap.currentTime);
+      }
     };
-  }, [isPlaying]);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [syncNativeState]);
+
+  // Lightweight time ticker — direct 60fps DOM updates handle progress bars & visualizer
+  // with zero React churn; state only ticks to keep lyrics/timers accurate.
+  useEffect(() => {
+    if (!isPlaying) return;
+    const intervalMs = playerOpen ? 240 : 900;
+    const id = window.setInterval(() => {
+      if (!document.hidden) {
+        setCurrentTime(audioEngine.getCurrentTime());
+      }
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [isPlaying, playerOpen]);
 
   // Sleep timer countdown
   useEffect(() => {
@@ -479,6 +528,8 @@ export default function App() {
         setSleepMinutesLeft(null);
         audioEngine.pause();
         setIsPlaying(false);
+        setPausedAtMs(Date.now());
+        syncNativeState(currentTrackRef.current, false);
         showToast('Lecture arrêtée par la minuterie');
       } else {
         setSleepMinutesLeft(Math.ceil(remainingMs / 60_000));
@@ -487,7 +538,7 @@ export default function App() {
     tick();
     const id = window.setInterval(tick, 10_000);
     return () => window.clearInterval(id);
-  }, [sleepEndAt, showToast]);
+  }, [sleepEndAt, showToast, syncNativeState]);
 
   const handlePlayTrack = useCallback(
     (track: Track, newQueue?: Track[]) => {
@@ -497,12 +548,15 @@ export default function App() {
       setLyricsError(null);
       setHasStartedPlayback(true);
       setPausedAtMs(null);
+      setPlayerOrigin('dock');
+      setPlayerSurface('fullscreen');
       setIslandDismissed(false);
       setCurrentTrackId(track.id);
       setCurrentTime(0);
       audioEngine.loadTrack(track, 0);
       void audioEngine.play(track, true);
       setIsPlaying(true);
+      syncNativeState(track, true, 0);
       setTracks((prev) =>
         prev.map((t) =>
           t.id === track.id
@@ -511,31 +565,44 @@ export default function App() {
         )
       );
     },
-    []
+    [syncNativeState]
   );
 
   const handleTogglePlay = useCallback(() => {
     if (!currentTrack) return;
     if (isPlaying) {
+      const nowPos = audioEngine.getCurrentTime();
       audioEngine.pause();
       setIsPlaying(false);
       setPausedAtMs(Date.now());
+      syncNativeState(currentTrack, false, nowPos);
     } else {
       setHasStartedPlayback(true);
       setPausedAtMs(null);
+      if (playerSurfaceRef.current === 'none') {
+        setPlayerOrigin('dock');
+        setPlayerSurface('fullscreen');
+      }
       void audioEngine.play(currentTrack, false);
       setIsPlaying(true);
       setIslandDismissed(false);
+      syncNativeState(currentTrack, true, audioEngine.getCurrentTime());
     }
-  }, [currentTrack, isPlaying]);
+  }, [currentTrack, isPlaying, syncNativeState]);
 
-  const handleSeek = useCallback((seconds: number) => {
-    audioEngine.seek(seconds);
-    setCurrentTime(seconds);
-  }, []);
+  const handleSeek = useCallback(
+    (seconds: number) => {
+      audioEngine.seek(seconds);
+      setCurrentTime(seconds);
+      syncNativeState(currentTrackRef.current, isPlayingRef.current, seconds);
+    },
+    [syncNativeState]
+  );
 
-  // System MediaSession API for native Android notification shade & custom ROM Dynamic Island
+  // Web/PWA MediaSession API (skipped on native Android APK so WebView never spawns
+  // a second ghost controller fighting TucanaPlaybackService in Quick Settings)
   useEffect(() => {
+    if (isNativeAndroid) return;
     if (!('mediaSession' in navigator) || !settings.systemNotificationsEnabled) return;
     if (!currentTrack) return;
 
@@ -565,10 +632,16 @@ export default function App() {
       navigator.mediaSession.setActionHandler('play', () => {
         setHasStartedPlayback(true);
         setPausedAtMs(null);
+        setPlayerSurface((cur) => (cur === 'none' ? 'dock' : cur));
         void audioEngine.play(currentTrack);
         setIsPlaying(true);
       });
       navigator.mediaSession.setActionHandler('pause', () => {
+        audioEngine.pause();
+        setIsPlaying(false);
+        setPausedAtMs(Date.now());
+      });
+      navigator.mediaSession.setActionHandler('stop', () => {
         audioEngine.pause();
         setIsPlaying(false);
         setPausedAtMs(Date.now());
@@ -584,6 +657,7 @@ export default function App() {
       // Ignore browsers without full MediaSession support
     }
   }, [
+    isNativeAndroid,
     currentTrack,
     isPlaying,
     settings.systemNotificationsEnabled,
@@ -597,28 +671,13 @@ export default function App() {
   // Native Android ForegroundService + MediaSession sync (Quick Settings media player & lockscreen)
   useEffect(() => {
     if (!currentTrack || !settings.systemNotificationsEnabled || !hasStartedPlayback) return;
-    notifyNativePlaybackState({
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-      album: currentTrack.album && !/^music$/i.test(currentTrack.album.trim())
-        ? currentTrack.album
-        : 'Musical',
-      isPlaying,
-      durationSec: currentTrack.duration,
-      positionSec: audioEngine.getCurrentTime(),
-      playbackRate: settings.playbackRate,
-      artworkDataUrl:
-        settings.autoArtwork && currentTrack.artworkUrl?.startsWith('data:image/')
-          ? currentTrack.artworkUrl
-          : null,
-    });
+    syncNativeState(currentTrack, isPlaying);
   }, [
     currentTrack,
     isPlaying,
     hasStartedPlayback,
     settings.systemNotificationsEnabled,
-    settings.autoArtwork,
-    settings.playbackRate,
+    syncNativeState,
   ]);
 
   // Native Android Quick Settings media button & seekbar actions
@@ -630,15 +689,19 @@ export default function App() {
       } else if (action === 'previous') {
         handlePrev();
       } else if (action === 'pause' || action === 'stop') {
+        const nowPos = audioEngine.getCurrentTime();
         audioEngine.pause();
         setIsPlaying(false);
         setPausedAtMs(Date.now());
+        syncNativeState(active, false, nowPos);
       } else if (action === 'play') {
         if (active) {
           setHasStartedPlayback(true);
           setPausedAtMs(null);
+          setPlayerSurface((cur) => (cur === 'none' ? 'dock' : cur));
           void audioEngine.play(active);
           setIsPlaying(true);
+          syncNativeState(active, true, audioEngine.getCurrentTime());
         }
       } else if (action === 'toggle') {
         handleTogglePlay();
@@ -646,7 +709,7 @@ export default function App() {
         handleSeek(positionSec);
       }
     });
-  }, [handleNext, handlePrev, handleTogglePlay, handleSeek]);
+  }, [handleNext, handlePrev, handleTogglePlay, handleSeek, syncNativeState]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1114,7 +1177,8 @@ export default function App() {
       return true;
     }
     if (playerOpen) {
-      setPlayerOpen(false);
+      setPlayerSurface('dock');
+      if (!isPlayingRef.current) setPausedAtMs(Date.now());
       return true;
     }
     if (selectedPlaylistId) {
@@ -1166,14 +1230,19 @@ export default function App() {
 
   const handleOpenPlayer = useCallback((origin: 'hero' | 'dock' = 'dock') => {
     setPlayerOrigin(origin);
-    setPlayerOpen(true);
+    setPlayerSurface('fullscreen');
   }, []);
   const handleClosePlayer = useCallback(
     (target?: 'dock' | 'hero') => {
-      setPlayerOpen(false);
       if (target === 'hero') {
+        setPlayerSurface('hero');
         switchTab('home');
         window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        setPlayerSurface('dock');
+        if (!isPlayingRef.current) {
+          setPausedAtMs(Date.now());
+        }
       }
     },
     [switchTab]
@@ -1277,10 +1346,8 @@ export default function App() {
           activeLyric={activeLyricText}
           enabled={
             settings.dynamicIslandEnabled &&
-            hasStartedPlayback &&
             showMiniPlayer &&
-            !islandDismissed &&
-            !playerOpen
+            !islandDismissed
           }
           progressRatio={progressRatio}
           onTogglePlay={handleTogglePlay}
@@ -1371,17 +1438,14 @@ export default function App() {
                 initial={settings.fluidTransitions ? 'enter' : { opacity: 0 }}
                 animate={settings.fluidTransitions ? 'center' : { opacity: 1 }}
                 exit={settings.fluidTransitions ? 'exit' : { opacity: 0 }}
-                transition={
-                  settings.fluidTransitions
-                    ? { type: 'spring', stiffness: 460, damping: 34, mass: 0.65 }
-                    : { duration: 0.14 }
-                }
+                transition={{ duration: settings.fluidTransitions ? 0.14 : 0.08, ease: [0.22, 1, 0.36, 1] }}
                 className="will-change-transform"
               >
                 {activeTab === 'home' && (
                   <HomeView
                     tracks={tracks}
                     currentTrack={currentTrack}
+                    showHeroPlayer={showHeroPlayer}
                     playlists={allPlaylists}
                     isPlaying={isPlaying}
                     metrics={metrics}

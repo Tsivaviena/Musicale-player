@@ -79,11 +79,44 @@ export function resolveTabSwipe(
   return null;
 }
 
+export type PlayerSurface = 'none' | 'fullscreen' | 'hero' | 'dock';
+
+/**
+ * Pure single-instance player visibility helpers.
+ * Guarantee at most ONE player interface is visible on screen at any time:
+ * - 'none': clean app with floating dock only
+ * - 'fullscreen': full-screen player sheet
+ * - 'hero': compact top card on Home
+ * - 'dock': compact mini-player fused above the floating dock
+ */
+export function isHeroPlayerActive(surface: PlayerSurface): boolean {
+  return surface === 'hero';
+}
+
+export function isDockPlayerActive(surface: PlayerSurface): boolean {
+  return surface === 'dock';
+}
+
+export function isFullscreenPlayerActive(surface: PlayerSurface): boolean {
+  return surface === 'fullscreen';
+}
+
+/**
+ * Computes the next surface when pausing in 'dock' exceeds the 10-second grace window.
+ */
+export function resolvePausedSurface(
+  surface: PlayerSurface,
+  isPlaying: boolean,
+  pausedAtMs: number | null,
+  nowMs: number,
+  hideDelayMs: number = MINI_PLAYER_HIDE_DELAY_MS
+): PlayerSurface {
+  if (surface !== 'dock' || isPlaying || pausedAtMs === null) return surface;
+  return nowMs - pausedAtMs >= hideDelayMs ? 'none' : 'dock';
+}
+
 /**
  * Determines whether the mobile mini-player fused above the floating dock should be visible.
- * - Hidden until the user launches a track.
- * - Stays visible continuously while playing.
- * - Stays visible for 10 seconds after pausing/stopping, then hides smoothly.
  */
 export function shouldShowMiniPlayer(
   hasStartedPlayback: boolean,

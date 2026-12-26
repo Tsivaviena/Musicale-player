@@ -43,7 +43,11 @@ class TucanaAudioEngine {
   private smoothedBeat = 0;
   private isDirectAudio = false;
   private onEndedCallback: (() => void) | null = null;
+  private onPlayStateChangeCallback:
+    | ((playing: boolean, reason: 'external-pause' | 'external-play' | 'error') => void)
+    | null = null;
   private visibilityBound = false;
+  private internalPausing = false;
   private crossfadeEnabled = true;
   private transitionMultiplier = 1;
   private fadeRafId: number | null = null;
@@ -87,13 +91,45 @@ class TucanaAudioEngine {
       this.audioEl.preload = 'auto';
       this.audioEl.setAttribute('playsinline', '');
       this.audioEl.addEventListener('ended', () => {
-        if (this.isLocalMode && this.onEndedCallback) {
-          this.onEndedCallback();
+        if (this.isLocalMode) {
+          this.lastTickMs = 0;
+          if (this.onEndedCallback) {
+            this.onEndedCallback();
+          }
         }
       });
+      this.audioEl.addEventListener('pause', () => {
+        if (!this.isLocalMode || this.internalPausing) return;
+        // Ignore end-of-track pause (handled by 'ended')
+        if (this.audioEl?.ended) return;
+        if (this.isPlaying) {
+          this.isPlaying = false;
+          this.lastTickMs = 0;
+          this.cancelFade();
+          this.onPlayStateChangeCallback?.(false, 'external-pause');
+        }
+      });
+      this.audioEl.addEventListener('play', () => {
+        if (!this.isLocalMode || this.internalPausing) return;
+        if (!this.isPlaying) {
+          this.isPlaying = true;
+          this.lastTickMs = performance.now();
+          this.onPlayStateChangeCallback?.(true, 'external-play');
+        }
+      });
+      this.audioEl.addEventListener('error', () => {
+        if (!this.isLocalMode) return;
+        this.isPlaying = false;
+        this.lastTickMs = 0;
+        this.cancelFade();
+        this.onPlayStateChangeCallback?.(false, 'error');
+      });
       this.audioEl.addEventListener('stalled', () => {
-        if (this.isLocalMode && this.isPlaying && this.audioEl?.paused) {
-          void this.audioEl.play().catch(() => {});
+        if (this.isLocalMode && this.isPlaying && this.audioEl?.paused && !this.internalPausing) {
+          void this.audioEl.play().catch(() => {
+            this.isPlaying = false;
+            this.onPlayStateChangeCallback?.(false, 'error');
+          });
         }
       });
     }
@@ -160,6 +196,12 @@ class TucanaAudioEngine {
 
   public setOnEnded(cb: (() => void) | null) {
     this.onEndedCallback = cb;
+  }
+
+  public setOnPlayStateChange(
+    cb: ((playing: boolean, reason: 'external-pause' | 'external-play' | 'error') => void) | null
+  ) {
+    this.onPlayStateChangeCallback = cb;
   }
 
   public applyProfile(profile: AudioProfile) {
@@ -307,7 +349,9 @@ class TucanaAudioEngine {
       this.isLocalMode = false;
       this.isDirectAudio = false;
       if (this.audioEl) {
+        this.internalPausing = true;
         this.audioEl.pause();
+        this.internalPausing = false;
       }
       if (this.isPlaying) {
         this.startSynthLoop();
@@ -340,10 +384,16 @@ class TucanaAudioEngine {
         if (el) {
           try {
             await el.play();
-          } catch {
-            // Ignore blocked autoplay
+          } catch (err) {
+            const name = (err as { name?: string } | null)?.name;
+            if (name !== 'AbortError') {
+              this.isPlaying = false;
+              this.lastTickMs = 0;
+              this.onPlayStateChangeCallback?.(false, 'error');
+              return;
+            }
           }
-          if (fadeInMs > 0) void this.rampMultiplier(1, fadeInMs);
+          if (fadeInMs > 0 && this.isPlaying) void this.rampMultiplier(1, fadeInMs);
         }
         return;
       }
@@ -359,10 +409,16 @@ class TucanaAudioEngine {
       if (el) {
         try {
           await el.play();
-        } catch {
-          // Ignore blocked autoplay
+        } catch (err) {
+          const name = (err as { name?: string } | null)?.name;
+          if (name !== 'AbortError') {
+            this.isPlaying = false;
+            this.lastTickMs = 0;
+            this.onPlayStateChangeCallback?.(false, 'error');
+            return;
+          }
         }
-        if (fadeInMs > 0) void this.rampMultiplier(1, fadeInMs);
+        if (fadeInMs > 0 && this.isPlaying) void this.rampMultiplier(1, fadeInMs);
       }
       return;
     }
@@ -384,23 +440,36 @@ class TucanaAudioEngine {
 
   public pause() {
     this.isPlaying = false;
+    this.lastTickMs = 0;
     this.cancelFade();
-    if (this.crossfadeEnabled && ((this.isLocalMode && this.audioEl) || this.masterGain)) {
-      void this.rampMultiplier(0.02, 160).then(() => {
-        if (this.isPlaying) return;
-        this.stopSynthLoop();
+    this.stopSynthLoop();
+
+    const finishAudioPause = () => {
+      this.internalPausing = true;
+      try {
         if (this.audioEl && this.isLocalMode) {
           this.audioEl.pause();
         }
-        this.transitionMultiplier = 1;
-        this.applyEffectiveVolume();
-      });
+      } finally {
+        this.internalPausing = false;
+      }
+      this.transitionMultiplier = 1;
+      this.applyEffectiveVolume();
+    };
+
+    // Never defer pause behind requestAnimationFrame when backgrounded or screen-off;
+    // when visible with crossfade enabled, use a snappy timer-guaranteed 70ms mute taper.
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    if (!isHidden && this.crossfadeEnabled && this.audioEl && this.isLocalMode && !this.audioEl.paused) {
+      this.transitionMultiplier = 0.08;
+      this.applyEffectiveVolume();
+      this.pauseTimeoutId = window.setTimeout(() => {
+        this.pauseTimeoutId = null;
+        if (!this.isPlaying) finishAudioPause();
+      }, 65);
       return;
     }
-    this.stopSynthLoop();
-    if (this.audioEl && this.isLocalMode) {
-      this.audioEl.pause();
-    }
+    finishAudioPause();
   }
 
   public getPlaybackSnapshot(): {
@@ -457,7 +526,8 @@ class TucanaAudioEngine {
         this.lastTickMs = now;
         if (this.synthTime >= this.currentTrack.duration) {
           this.synthTime = this.currentTrack.duration;
-          if (this.onEndedCallback) {
+          this.lastTickMs = 0;
+          if (this.isPlaying && this.onEndedCallback) {
             this.onEndedCallback();
           }
         }
@@ -498,6 +568,7 @@ class TucanaAudioEngine {
   }
 
   private stopSynthLoop() {
+    this.lastTickMs = 0;
     if (this.synthScheduler !== null) {
       window.clearInterval(this.synthScheduler);
       this.synthScheduler = null;

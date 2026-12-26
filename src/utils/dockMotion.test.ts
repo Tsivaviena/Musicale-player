@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildExtraCategoryCards,
   computeDropletKeyframes,
+  isDockPlayerActive,
+  isFullscreenPlayerActive,
+  isHeroPlayerActive,
   MINI_PLAYER_HIDE_DELAY_MS,
+  resolvePausedSurface,
   resolveTabSwipe,
   shouldShowMiniPlayer,
+  type PlayerSurface,
 } from './dockMotion';
 import type { Playlist, Track } from '../types/music';
 
@@ -103,4 +108,24 @@ test('buildExtraCategoryCards derives Playlists, Artistes, Genres, and Albums fr
   assert.equal(cards[1].query, 'Lina');
   assert.equal(cards[2].query, 'Ambient');
   assert.equal(cards[3].query, 'Dunes');
+});
+
+test('PlayerSurface guarantees at most one visible player interface and 10s dock hide', () => {
+  const surfaces: PlayerSurface[] = ['none', 'fullscreen', 'hero', 'dock'];
+  for (const s of surfaces) {
+    const activeCount =
+      Number(isHeroPlayerActive(s)) +
+      Number(isDockPlayerActive(s)) +
+      Number(isFullscreenPlayerActive(s));
+    assert.ok(activeCount <= 1, `Surface ${s} activated ${activeCount} players`);
+  }
+  assert.equal(isHeroPlayerActive('dock'), false);
+  assert.equal(isDockPlayerActive('hero'), false);
+  assert.equal(isFullscreenPlayerActive('fullscreen'), true);
+
+  assert.equal(resolvePausedSurface('dock', false, 1000, 9000), 'dock');
+  assert.equal(resolvePausedSurface('dock', false, 1000, 11000), 'none');
+  assert.equal(resolvePausedSurface('dock', true, 1000, 20000), 'dock');
+  assert.equal(resolvePausedSurface('hero', false, 1000, 25000), 'hero');
+  assert.equal(resolvePausedSurface('fullscreen', false, 1000, 25000), 'fullscreen');
 });

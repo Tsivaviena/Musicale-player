@@ -36,10 +36,11 @@ export function ArtworkCover({
         <img
           src={src ?? ''}
           alt={alt}
+          draggable={false}
           referrerPolicy="no-referrer"
           loading={priority ? 'eager' : 'lazy'}
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-500 ease-out"
+          className="h-full w-full object-cover pointer-events-none transition-transform duration-500 ease-out"
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-white/75">
