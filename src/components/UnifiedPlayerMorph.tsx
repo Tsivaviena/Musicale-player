@@ -37,7 +37,13 @@ import {
   surfaceToMorphProgress,
 } from '../utils/playerMorph';
 import { formatDuration } from '../utils/smartPlaylist';
-import { M3_SPRING_BOUNCY, M3_SPRING_SPATIAL } from '../utils/m3Motion';
+import {
+  computePlayerPaneTransform,
+  M3_SPRING_BOUNCY,
+  M3_SPRING_PANE_ZOOM,
+  M3_SPRING_SPATIAL,
+  resolvePlayerPaneTarget,
+} from '../utils/m3Motion';
 import { ArtworkCover } from './ArtworkCover';
 import { LyricsView } from './LyricsView';
 import { RhythmVisualizer } from './RhythmVisualizer';
@@ -92,6 +98,10 @@ interface MorphSample {
   p: number;
   time: number;
 }
+
+type PlayerPaneId = 'player' | 'lyrics' | 'queue';
+const PANE_ORDER: Record<PlayerPaneId, 0 | 1 | 2> = { player: 0, lyrics: 1, queue: 2 };
+const PANE_BY_INDEX: readonly PlayerPaneId[] = ['player', 'lyrics', 'queue'];
 
 function readSafeInsets(): { top: number; bottom: number } {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -164,8 +174,10 @@ export function UnifiedPlayerMorph({
   }, []);
 
   const morphProgress = useMotionValue<number>(surfaceToMorphProgress(surface));
+  const paneProgress = useMotionValue<number>(0);
   const surfaceRef = useRef<PlayerSurface>(surface);
   const isDraggingRef = useRef(false);
+  const isSwipingPaneRef = useRef(false);
   const dragRef = useRef<{
     active: boolean;
     pointerId: number | null;
@@ -173,8 +185,11 @@ export function UnifiedPlayerMorph({
     startX: number;
     startY: number;
     startP: number;
+    startPaneP: number;
     moved: boolean;
-    locked: 'undecided' | 'drag' | 'cancel';
+    locked: 'undecided' | 'drag' | 'pane' | 'cancel';
+    allowMorph: boolean;
+    allowPane: boolean;
     startedInScrollable: boolean;
     scrollEl: HTMLElement | null;
     scrollTopAtStart: number;
@@ -186,8 +201,11 @@ export function UnifiedPlayerMorph({
     startX: 0,
     startY: 0,
     startP: -1,
+    startPaneP: 0,
     moved: false,
     locked: 'undecided',
+    allowMorph: true,
+    allowPane: false,
     startedInScrollable: false,
     scrollEl: null,
     scrollTopAtStart: 0,
@@ -195,11 +213,41 @@ export function UnifiedPlayerMorph({
   });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const contentAreaRef = useRef<HTMLDivElement | null>(null);
   const dockProgressRef = useRef<HTMLDivElement | null>(null);
   const dockGraceRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const isTouchActiveRef = useRef(false);
   const draggedAtRef = useRef(0);
+
+  // Sync paneProgress whenever mobilePane changes via button click
+  const selectPane = useCallback(
+    (nextPane: PlayerPaneId) => {
+      setMobilePane(nextPane);
+      const target = PANE_ORDER[nextPane];
+      animate(paneProgress, target, M3_SPRING_PANE_ZOOM);
+    },
+    [paneProgress]
+  );
+
+  // Continuous 3-pane ribbon + expressive zoom/dezoom depth transforms
+  const paneRibbonX = useTransform(
+    paneProgress,
+    (p) => `-${Math.max(-0.22, Math.min(2.22, p)) * 33.3333}%`
+  );
+  const panePillX = useTransform(
+    paneProgress,
+    (p) => `${Math.max(0, Math.min(2, p)) * 100}%`
+  );
+  const pane0Scale = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 0).scale);
+  const pane0Opacity = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 0).opacity);
+  const pane0Y = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 0).y);
+  const pane1Scale = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 1).scale);
+  const pane1Opacity = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 1).opacity);
+  const pane1Y = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 1).y);
+  const pane2Scale = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 2).scale);
+  const pane2Opacity = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 2).opacity);
+  const pane2Y = useTransform(paneProgress, (p) => computePlayerPaneTransform(p, 2).y);
 
   // Animate morphProgress whenever React surface changes (button clicks, track launch, back key)
   useEffect(() => {
@@ -314,20 +362,31 @@ export function UnifiedPlayerMorph({
     (clientX: number, clientY: number, target: HTMLElement | null, pointerId: number | null) => {
       const currentSurface = surfaceRef.current;
       if (currentSurface === 'none' || !target) return false;
-      if (target.closest('input[type="range"], [data-no-sheet-drag="true"]')) return false;
-      if (
+      if (target.closest('input[type="range"], [role="slider"]')) return false;
+
+      const blockedByButton =
         currentSurface !== 'fullscreen' &&
-        target.closest(
-          'button[aria-label*="pause"], button[aria-label*="Lire"], button[aria-label*="suivante"]'
-        )
-      ) {
-        return false;
-      }
+        Boolean(
+          target.closest(
+            'button[aria-label*="pause"], button[aria-label*="Lire"], button[aria-label*="suivante"]'
+          )
+        );
+      if (blockedByButton) return false;
+
+      const allowMorph = !target.closest('[data-no-sheet-drag="true"]');
+      const allowPane =
+        currentSurface === 'fullscreen' &&
+        Boolean(contentAreaRef.current?.contains(target)) &&
+        !target.closest('[data-no-pane-swipe="true"]');
+
+      if (!allowMorph && !allowPane) return false;
 
       const scrollable = target.closest('[data-sheet-scroll="true"]') as HTMLElement | null;
-      morphProgress.stop();
+      if (allowMorph) morphProgress.stop();
+      if (allowPane) paneProgress.stop();
 
       const startP = morphProgress.get();
+      const startPaneP = paneProgress.get();
       dragRef.current = {
         active: true,
         pointerId,
@@ -335,8 +394,11 @@ export function UnifiedPlayerMorph({
         startX: clientX,
         startY: clientY,
         startP,
+        startPaneP,
         moved: false,
         locked: 'undecided',
+        allowMorph,
+        allowPane,
         startedInScrollable: Boolean(scrollable),
         scrollEl: scrollable,
         scrollTopAtStart: scrollable ? scrollable.scrollTop : 0,
@@ -344,7 +406,7 @@ export function UnifiedPlayerMorph({
       };
       return true;
     },
-    [morphProgress]
+    [morphProgress, paneProgress]
   );
 
   const moveDrag = useCallback(
@@ -359,37 +421,70 @@ export function UnifiedPlayerMorph({
       if (st.locked === 'undecided') {
         const absX = Math.abs(dx);
         const absY = Math.abs(dy);
-        if (absX < 5 && absY < 5) return false;
-        if (absX > absY * 1.1) {
+        if (absX < 6 && absY < 6) return false;
+
+        // Clear horizontal gesture inside fullscreen player -> lock to Lecture <-> Paroles <-> File ribbon
+        if (st.allowPane && absX > absY * 1.12) {
+          st.locked = 'pane';
+          st.moved = true;
+          isSwipingPaneRef.current = true;
+          st.startX = clientX;
+          st.startPaneP = paneProgress.get();
+          st.samples = [{ p: st.startPaneP, time: now }];
+          if (pointerId !== null) {
+            try {
+              containerRef.current?.setPointerCapture?.(pointerId);
+            } catch {
+              // Ignore browsers refusing capture
+            }
+          }
+        } else if (absX > absY * 1.1) {
           st.active = false;
           return false;
-        }
-        // In dock mode, only upward drag lifts the player (downward stays ignored)
-        if (st.originSurface === 'dock' && dy > 8) {
-          st.active = false;
-          return false;
-        }
-        if (st.startedInScrollable && (st.scrollTopAtStart > 2 || dy <= 0)) {
-          st.active = false;
-          return false;
-        }
-        st.locked = 'drag';
-        st.moved = true;
-        isDraggingRef.current = true;
-        st.startY = clientY;
-        st.startP = morphProgress.get();
-        st.samples = [{ p: st.startP, time: now }];
-        if (pointerId !== null) {
-          try {
-            containerRef.current?.setPointerCapture?.(pointerId);
-          } catch {
-            // Ignore browsers refusing capture
+        } else {
+          if (!st.allowMorph) {
+            st.active = false;
+            return false;
+          }
+          // In dock mode, only upward drag lifts the player (downward stays ignored)
+          if (st.originSurface === 'dock' && dy > 8) {
+            st.active = false;
+            return false;
+          }
+          if (st.startedInScrollable && (st.scrollTopAtStart > 2 || dy <= 0)) {
+            st.active = false;
+            return false;
+          }
+          st.locked = 'drag';
+          st.moved = true;
+          isDraggingRef.current = true;
+          st.startY = clientY;
+          st.startP = morphProgress.get();
+          st.samples = [{ p: st.startP, time: now }];
+          if (pointerId !== null) {
+            try {
+              containerRef.current?.setPointerCapture?.(pointerId);
+            } catch {
+              // Ignore browsers refusing capture
+            }
           }
         }
       }
 
+      if (st.locked === 'pane') {
+        const paneWidth = Math.max(300, vp.w);
+        const rawPaneP = st.startPaneP - (clientX - st.startX) / paneWidth;
+        let nextPaneP = rawPaneP;
+        if (rawPaneP < 0) nextPaneP = rawPaneP * 0.22;
+        else if (rawPaneP > 2) nextPaneP = 2 + (rawPaneP - 2) * 0.22;
+        paneProgress.set(nextPaneP);
+        st.samples.push({ p: nextPaneP, time: now });
+        if (st.samples.length > 10) st.samples.shift();
+        return true;
+      }
+
       const dragDeltaY = clientY - st.startY;
-      // Shorter responsive travel span so compact dock bar blossoms smoothly upward!
+      // Shorter responsive travel span so compact dock bar blossoms smoothly upward
       const travelSpan =
         st.originSurface === 'dock'
           ? Math.max(190, vp.h * 0.32)
@@ -402,15 +497,14 @@ export function UnifiedPlayerMorph({
       if (st.samples.length > 10) st.samples.shift();
       return true;
     },
-    [morphProgress, vp.h]
+    [morphProgress, paneProgress, vp.h, vp.w]
   );
 
   const finishDrag = useCallback(() => {
     const st = dragRef.current;
     if (!st.active) return;
 
-    const wasDrag = st.locked === 'drag';
-    const currentP = morphProgress.get();
+    const mode = st.locked;
     const velP = computeVelocityP(st.samples);
     const origin = st.originSurface;
 
@@ -419,10 +513,24 @@ export function UnifiedPlayerMorph({
     st.locked = 'undecided';
     st.samples = [];
     isDraggingRef.current = false;
+    isSwipingPaneRef.current = false;
 
-    if (!wasDrag) return;
+    if (mode === 'pane') {
+      draggedAtRef.current = performance.now();
+      const targetIdx = resolvePlayerPaneTarget(paneProgress.get(), velP);
+      const nextPane = PANE_BY_INDEX[targetIdx];
+      setMobilePane(nextPane);
+      animate(paneProgress, targetIdx, {
+        ...M3_SPRING_PANE_ZOOM,
+        velocity: velP,
+      });
+      return;
+    }
+
+    if (mode !== 'drag') return;
     draggedAtRef.current = performance.now();
 
+    const currentP = morphProgress.get();
     const nextSurface = resolveMorphTarget(origin, currentP, velP);
     const targetP = surfaceToMorphProgress(nextSurface);
 
@@ -434,7 +542,7 @@ export function UnifiedPlayerMorph({
     });
 
     onSurfaceChange(nextSurface);
-  }, [morphProgress, onSurfaceChange]);
+  }, [morphProgress, paneProgress, onSurfaceChange]);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -489,7 +597,7 @@ export function UnifiedPlayerMorph({
       if (ev.touches.length !== 1) return;
       const t = ev.touches[0];
       const locked = moveDrag(t.clientX, t.clientY, null);
-      if (locked || dragRef.current.locked === 'drag') {
+      if (locked || dragRef.current.locked === 'drag' || dragRef.current.locked === 'pane') {
         ev.preventDefault();
       }
     };
@@ -562,17 +670,17 @@ export function UnifiedPlayerMorph({
           height,
           borderRadius,
           pointerEvents: isVisible && !hideHeroOnOtherTab ? 'auto' : 'none',
-          touchAction: surface === 'fullscreen' && mobilePane !== 'player' ? 'pan-y' : 'none',
+          touchAction: surface === 'fullscreen' ? 'pan-y' : 'none',
         }}
         onDragStart={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`z-[50] overflow-hidden select-none touch-drag-surface will-change-[top,left,width,height,border-radius,transform] ${
+        className={`z-[50] overflow-hidden select-none will-change-[top,left,width,height,border-radius,transform] ${
           surface === 'fullscreen'
             ? 'bg-[var(--bg-canvas)] shadow-[0_-10px_50px_rgba(0,0,0,0.22)]'
-            : 'bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-[0_14px_38px_-14px_rgba(0,0,0,0.24)]'
+            : 'touch-drag-surface bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-[0_14px_38px_-14px_rgba(0,0,0,0.24)]'
         }`}
       >
         {/* Subtle ambient artwork glow */}
@@ -827,9 +935,14 @@ export function UnifiedPlayerMorph({
             </button>
           </header>
 
-          {/* Segmented pane switcher */}
+          {/* Segmented pane switcher with 1:1 continuously gliding pill */}
           <div className="flex justify-center px-5 pb-2 shrink-0">
-            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-surface-muted)]">
+            <div className="relative grid grid-cols-3 p-1 rounded-full bg-[var(--bg-surface-muted)] w-[258px]">
+              <motion.span
+                aria-hidden="true"
+                style={{ x: panePillX }}
+                className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-[var(--bg-surface)] shadow-xs will-change-transform pointer-events-none"
+              />
               {(
                 [
                   { id: 'player', label: 'Lecture' },
@@ -841,30 +954,37 @@ export function UnifiedPlayerMorph({
                   key={tab.id}
                   type="button"
                   data-no-sheet-drag="true"
-                  onClick={() => setMobilePane(tab.id)}
-                  className={`relative px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap ${
+                  data-no-pane-swipe="true"
+                  onClick={() => selectPane(tab.id)}
+                  className={`relative z-10 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
                     mobilePane === tab.id
                       ? 'text-[var(--text-primary)]'
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  {mobilePane === tab.id && (
-                    <motion.span
-                      layoutId="morph-player-pane"
-                      transition={{ type: 'spring', stiffness: 520, damping: 34 }}
-                      className="absolute inset-0 rounded-full bg-[var(--bg-surface)] shadow-xs"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
+                  {tab.label}
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Content panes */}
-          <div className="flex-1 min-h-0 px-5 pb-8 pt-2 flex flex-col">
-            {mobilePane === 'player' && (
-              <div className="flex-1 flex flex-col justify-center min-h-0">
+          {/* Continuous 3-pane horizontal ribbon with expressive zoom/dezoom depth */}
+          <div
+            ref={contentAreaRef}
+            className="flex-1 min-h-0 overflow-hidden"
+          >
+            <motion.div
+              data-testid="player-pane-ribbon"
+              data-pane={mobilePane}
+              style={{ x: paneRibbonX }}
+              className="flex w-[300%] h-full will-change-transform"
+            >
+              {/* Pane 0: Lecture */}
+              <motion.div
+                style={{ scale: pane0Scale, opacity: pane0Opacity, y: pane0Y }}
+                aria-hidden={mobilePane !== 'player'}
+                className="w-1/3 h-full px-5 pb-8 pt-2 flex flex-col justify-center min-h-0 origin-center will-change-transform"
+              >
                 <div className="relative w-full max-w-[320px] aspect-square mx-auto flex items-center justify-center">
                   {/* Dynamic artwork-tinted breathing aura behind cover */}
                   {isPlaying && (
@@ -1047,11 +1167,14 @@ export function UnifiedPlayerMorph({
                     />
                   </div>
                 </div>
-              </div>
-            )}
+              </motion.div>
 
-            {mobilePane === 'lyrics' && (
-              <div className="flex-1 min-h-0 flex flex-col">
+              {/* Pane 1: Paroles */}
+              <motion.div
+                style={{ scale: pane1Scale, opacity: pane1Opacity, y: pane1Y }}
+                aria-hidden={mobilePane !== 'lyrics'}
+                className="w-1/3 h-full px-5 pb-6 pt-1 flex flex-col min-h-0 origin-center will-change-transform"
+              >
                 <LyricsView
                   track={track}
                   lyrics={lyrics}
@@ -1084,51 +1207,58 @@ export function UnifiedPlayerMorph({
                     onOpenSettings();
                   }}
                 />
-              </div>
-            )}
+              </motion.div>
 
-            {mobilePane === 'queue' && (
-              <div
-                data-sheet-scroll="true"
-                className="flex-1 min-h-0 overflow-y-auto soft-scroll flex flex-col gap-1.5"
+              {/* Pane 2: File */}
+              <motion.div
+                style={{ scale: pane2Scale, opacity: pane2Opacity, y: pane2Y }}
+                aria-hidden={mobilePane !== 'queue'}
+                className="w-1/3 h-full px-5 pb-6 pt-1 flex flex-col min-h-0 origin-center will-change-transform"
               >
-                {queue.map((item) => {
-                  const active = item.id === track.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-no-sheet-drag="true"
-                      onClick={() => onSelectTrack(item)}
-                      className={`flex items-center gap-3 p-2.5 rounded-[18px] text-left cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[var(--bg-surface)] border border-[var(--border-strong)]'
-                          : 'hover:bg-[var(--bg-surface-muted)]/60'
-                      }`}
-                    >
-                      <ArtworkCover
-                        src={item.artworkUrl}
-                        alt={item.title}
-                        fallbackHue={item.fallbackHue}
-                        roundedClass="rounded-[12px]"
-                        className="w-11 h-11"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[14px] font-medium truncate text-[var(--text-primary)]">
-                          {item.title}
-                        </p>
-                        <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                          {item.artist}
-                        </p>
-                      </div>
-                      <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
-                        {formatDuration(item.duration)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                <div
+                  data-sheet-scroll="true"
+                  className="flex-1 min-h-0 overflow-y-auto soft-scroll flex flex-col gap-1.5"
+                >
+                  {queue.map((item) => {
+                    const active = item.id === track.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          if (performance.now() - draggedAtRef.current < 220) return;
+                          onSelectTrack(item);
+                        }}
+                        className={`flex items-center gap-3 p-2.5 rounded-[18px] text-left cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--bg-surface)] border border-[var(--border-strong)]'
+                            : 'hover:bg-[var(--bg-surface-muted)]/60'
+                        }`}
+                      >
+                        <ArtworkCover
+                          src={item.artworkUrl}
+                          alt={item.title}
+                          fallbackHue={item.fallbackHue}
+                          roundedClass="rounded-[12px]"
+                          className="w-11 h-11"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[14px] font-medium truncate text-[var(--text-primary)]">
+                            {item.title}
+                          </p>
+                          <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                            {item.artist}
+                          </p>
+                        </div>
+                        <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
+                          {formatDuration(item.duration)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            </motion.div>
           </div>
 
           {/* Audio options drawer */}

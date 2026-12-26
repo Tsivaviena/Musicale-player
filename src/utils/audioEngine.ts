@@ -50,7 +50,7 @@ class TucanaAudioEngine {
   private internalPausing = false;
   private crossfadeEnabled = true;
   private transitionMultiplier = 1;
-  private fadeRafId: number | null = null;
+  private fadeIntervalId: number | null = null;
   private fadeResolve: (() => void) | null = null;
   private pauseTimeoutId: number | null = null;
   private tailFadeStartedForTrackId: string | null = null;
@@ -73,7 +73,14 @@ class TucanaAudioEngine {
     if (this.visibilityBound || typeof document === 'undefined') return;
     this.visibilityBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.isPlaying) {
+      const isHidden = document.visibilityState === 'hidden';
+      if (this.isPlaying && !this.tailFadeStartedForTrackId) {
+        // Never leave a fade-in stuck mid-ramp when switching away or returning
+        this.cancelFade();
+        this.transitionMultiplier = 1;
+        this.applyEffectiveVolume();
+      }
+      if (!isHidden && this.isPlaying) {
         if (this.isLocalMode && this.audioEl && this.audioEl.paused) {
           void this.audioEl.play().catch(() => {});
         } else if (!this.isDirectAudio && this.ctx && this.ctx.state === 'suspended') {
@@ -227,7 +234,11 @@ class TucanaAudioEngine {
   private applyEffectiveVolume() {
     const effective = Math.max(0, Math.min(1, this.volume * this.transitionMultiplier));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.03);
+      if (this.ctx.state === 'running' && (typeof document === 'undefined' || !document.hidden)) {
+        this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.025);
+      } else {
+        this.masterGain.gain.value = effective;
+      }
     }
     if (this.audioEl) {
       // Keep element volume at 1 when routed into Web Audio to avoid squaring gain
@@ -236,9 +247,9 @@ class TucanaAudioEngine {
   }
 
   private cancelFade() {
-    if (this.fadeRafId !== null) {
-      window.cancelAnimationFrame(this.fadeRafId);
-      this.fadeRafId = null;
+    if (this.fadeIntervalId !== null) {
+      window.clearInterval(this.fadeIntervalId);
+      this.fadeIntervalId = null;
     }
     if (this.pauseTimeoutId !== null) {
       window.clearTimeout(this.pauseTimeoutId);
@@ -252,16 +263,17 @@ class TucanaAudioEngine {
   }
 
   private rampMultiplier(to: number, durationMs: number): Promise<void> {
-    if (typeof window === 'undefined' || durationMs <= 0 || !this.crossfadeEnabled) {
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    if (typeof window === 'undefined' || isHidden || durationMs <= 0 || !this.crossfadeEnabled) {
       this.cancelFade();
       this.transitionMultiplier = to;
       this.applyEffectiveVolume();
       return Promise.resolve();
     }
 
-    if (this.fadeRafId !== null) {
-      window.cancelAnimationFrame(this.fadeRafId);
-      this.fadeRafId = null;
+    if (this.fadeIntervalId !== null) {
+      window.clearInterval(this.fadeIntervalId);
+      this.fadeIntervalId = null;
     }
     if (this.fadeResolve) {
       const prev = this.fadeResolve;
@@ -274,21 +286,29 @@ class TucanaAudioEngine {
 
     return new Promise((resolve) => {
       this.fadeResolve = resolve;
-      const step = (now: number) => {
-        const t = Math.min(1, (now - startMs) / durationMs);
+      const tick = () => {
+        // Snap immediately if user leaves the app mid-fade so Android WebView throttling never holds volume low
+        if (typeof document !== 'undefined' && document.hidden) {
+          this.cancelFade();
+          this.transitionMultiplier = to === 1 || this.isPlaying ? 1 : to;
+          this.applyEffectiveVolume();
+          return;
+        }
+        const t = Math.min(1, (performance.now() - startMs) / durationMs);
         // Smooth cosine ease for natural perceived loudness
         const eased = 0.5 - 0.5 * Math.cos(t * Math.PI);
         this.transitionMultiplier = from + (to - from) * eased;
         this.applyEffectiveVolume();
-        if (t < 1) {
-          this.fadeRafId = window.requestAnimationFrame(step);
-        } else {
-          this.fadeRafId = null;
+        if (t >= 1) {
+          if (this.fadeIntervalId !== null) {
+            window.clearInterval(this.fadeIntervalId);
+            this.fadeIntervalId = null;
+          }
           this.fadeResolve = null;
           resolve();
         }
       };
-      this.fadeRafId = window.requestAnimationFrame(step);
+      this.fadeIntervalId = window.setInterval(tick, 25);
     });
   }
 
@@ -312,7 +332,8 @@ class TucanaAudioEngine {
     this.tailFadeStartedForTrackId = null;
     this.synthTime = Math.max(0, startTime);
     this.synthStepIndex = Math.floor(startTime / (60 / Math.max(60, track.bpm)));
-    if (isNewTrack && this.crossfadeEnabled) {
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    if (isNewTrack && this.crossfadeEnabled && !isHidden) {
       this.transitionMultiplier = 0.04;
     } else {
       this.transitionMultiplier = 1;
@@ -369,7 +390,8 @@ class TucanaAudioEngine {
       this.loadTrack(track, 0);
     }
     this.isPlaying = true;
-    const fadeInMs = this.crossfadeEnabled ? (switching || isTrackStart ? 680 : 240) : 0;
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    const fadeInMs = !isHidden && this.crossfadeEnabled ? (switching || isTrackStart ? 680 : 240) : 0;
     if (fadeInMs > 0) {
       this.transitionMultiplier = Math.min(this.transitionMultiplier, switching || isTrackStart ? 0.05 : 0.12);
       this.applyEffectiveVolume();
@@ -535,8 +557,9 @@ class TucanaAudioEngine {
       t = this.synthTime;
     }
 
-    // Smooth end-of-track fade-out so song transitions feel seamless
-    if (this.crossfadeEnabled && this.isPlaying && dur > 12) {
+    // Smooth end-of-track fade-out when app is visible; keep steady full volume when backgrounded
+    const isHiddenNow = typeof document !== 'undefined' && document.hidden;
+    if (!isHiddenNow && this.crossfadeEnabled && this.isPlaying && dur > 12) {
       const remaining = dur - t;
       if (remaining <= 2.4 && remaining > 0.05 && this.tailFadeStartedForTrackId !== this.currentTrack.id) {
         this.tailFadeStartedForTrackId = this.currentTrack.id;
@@ -771,6 +794,7 @@ class TucanaAudioEngine {
   }
 
   public dispose() {
+    this.cancelFade();
     this.stopSynthLoop();
     if (this.audioEl) {
       this.audioEl.pause();

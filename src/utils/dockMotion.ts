@@ -152,8 +152,21 @@ export function buildExtraCategoryCards(
 ): ExtraHomeCategoryCard[] {
   const cards: ExtraHomeCategoryCard[] = [];
 
+  const usedCovers = new Set<string>();
+  const pickDistinctCover = (candidates: Array<string | null | undefined>): string | null => {
+    for (const url of candidates) {
+      if (url && !usedCovers.has(url)) {
+        usedCovers.add(url);
+        return url;
+      }
+    }
+    const fallback = candidates.find((u): u is string => Boolean(u)) ?? null;
+    if (fallback) usedCovers.add(fallback);
+    return fallback;
+  };
+
   if (playlists.length > 0) {
-    const first = playlists[0];
+    const cover = pickDistinctCover(playlists.map((p) => p.coverUrl));
     cards.push({
       id: 'cat-playlists',
       kind: 'playlist',
@@ -161,8 +174,8 @@ export function buildExtraCategoryCards(
       subtitle: `${playlists.length} sélection${playlists.length > 1 ? 's' : ''}`,
       query: '',
       count: playlists.length,
-      coverUrl: first.coverUrl ?? null,
-      fallbackHue: 220,
+      coverUrl: cover,
+      fallbackHue: 222,
     });
   }
 
@@ -185,8 +198,16 @@ export function buildExtraCategoryCards(
     }
   }
 
-  const topArtist = [...artistMap.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+  const allTrackCovers = tracks.map((t) => t.artworkUrl);
+
+  const sortedArtists = [...artistMap.entries()].sort((a, b) => b[1].length - a[1].length);
+  const topArtist = sortedArtists[0];
   if (topArtist) {
+    const cover = pickDistinctCover([
+      ...topArtist[1].map((t) => t.artworkUrl),
+      ...sortedArtists.flatMap(([, list]) => list.map((t) => t.artworkUrl)),
+      ...allTrackCovers,
+    ]);
     cards.push({
       id: `cat-artist-${topArtist[0]}`,
       kind: 'artist',
@@ -194,13 +215,19 @@ export function buildExtraCategoryCards(
       subtitle: `${artistMap.size} · ${topArtist[0]}`,
       query: topArtist[0],
       count: artistMap.size,
-      coverUrl: topArtist[1][0]?.artworkUrl ?? null,
+      coverUrl: cover,
       fallbackHue: topArtist[1][0]?.fallbackHue ?? 28,
     });
   }
 
-  const topGenre = [...genreMap.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+  const sortedGenres = [...genreMap.entries()].sort((a, b) => b[1].length - a[1].length);
+  const topGenre = sortedGenres[0];
   if (topGenre) {
+    const cover = pickDistinctCover([
+      ...topGenre[1].map((t) => t.artworkUrl),
+      ...sortedGenres.flatMap(([, list]) => list.map((t) => t.artworkUrl)),
+      ...allTrackCovers,
+    ]);
     cards.push({
       id: `cat-genre-${topGenre[0]}`,
       kind: 'genre',
@@ -208,13 +235,19 @@ export function buildExtraCategoryCards(
       subtitle: `${genreMap.size} · ${topGenre[0]}`,
       query: topGenre[0],
       count: genreMap.size,
-      coverUrl: topGenre[1][0]?.artworkUrl ?? null,
+      coverUrl: cover,
       fallbackHue: topGenre[1][0]?.fallbackHue ?? 160,
     });
   }
 
-  const topAlbum = [...albumMap.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+  const sortedAlbums = [...albumMap.entries()].sort((a, b) => b[1].length - a[1].length);
+  const topAlbum = sortedAlbums[0];
   if (topAlbum) {
+    const cover = pickDistinctCover([
+      ...topAlbum[1].map((t) => t.artworkUrl),
+      ...sortedAlbums.flatMap(([, list]) => list.map((t) => t.artworkUrl)),
+      ...allTrackCovers,
+    ]);
     cards.push({
       id: `cat-album-${topAlbum[0]}`,
       kind: 'album',
@@ -222,7 +255,7 @@ export function buildExtraCategoryCards(
       subtitle: `${albumMap.size} · ${topAlbum[0]}`,
       query: topAlbum[0],
       count: albumMap.size,
-      coverUrl: topAlbum[1][0]?.artworkUrl ?? null,
+      coverUrl: cover,
       fallbackHue: topAlbum[1][0]?.fallbackHue ?? 260,
     });
   }

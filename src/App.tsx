@@ -45,7 +45,7 @@ import {
   resolvePausedSurface,
   type PlayerSurface,
 } from './utils/dockMotion';
-import { computePaneParallax, M3_SPRING_SPATIAL } from './utils/m3Motion';
+import { computePaneParallax, M3_SPRING_SPATIAL, M3_SPRING_TAB_JOURNEY } from './utils/m3Motion';
 import {
   isNativeAndroidMediaAvailable,
   notifyNativePlaybackState,
@@ -120,9 +120,9 @@ interface TucanaWindow extends Window {
 }
 
 const VIEW_VARIANTS = {
-  enter: (dir: number) => ({ opacity: 0, x: dir * 16 }),
-  center: { opacity: 1, x: 0 },
-  exit: (dir: number) => ({ opacity: 0, x: dir * -10 }),
+  enter: (dir: number) => ({ opacity: 0, x: dir * 24, scale: 0.97, y: 10 }),
+  center: { opacity: 1, x: 0, scale: 1, y: 0 },
+  exit: (dir: number) => ({ opacity: 0, x: dir * -16, scale: 0.98, y: -6 }),
 };
 
 export default function App() {
@@ -197,12 +197,16 @@ export default function App() {
   const tabRibbonX = useTransform(tabProgress, (p) => `-${Math.max(-0.22, Math.min(3.22, p)) * 25}%`);
   const pane0Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 0).scale);
   const pane0Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 0).opacity);
+  const pane0Y = useTransform(tabProgress, (p) => computePaneParallax(p, 0).y);
   const pane1Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 1).scale);
   const pane1Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 1).opacity);
+  const pane1Y = useTransform(tabProgress, (p) => computePaneParallax(p, 1).y);
   const pane2Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 2).scale);
   const pane2Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 2).opacity);
+  const pane2Y = useTransform(tabProgress, (p) => computePaneParallax(p, 2).y);
   const pane3Scale = useTransform(tabProgress, (p) => computePaneParallax(p, 3).scale);
   const pane3Opacity = useTransform(tabProgress, (p) => computePaneParallax(p, 3).opacity);
+  const pane3Y = useTransform(tabProgress, (p) => computePaneParallax(p, 3).y);
   const isSwipingTabsRef = useRef(false);
   const tabSwipeRef = useRef<{
     active: boolean;
@@ -273,7 +277,9 @@ export default function App() {
   useEffect(() => {
     if (isSwipingTabsRef.current) return;
     const targetIdx = NAV_ORDER[activeTab];
-    const controls = animate(tabProgress, targetIdx, M3_SPRING_SPATIAL);
+    const dist = Math.abs(targetIdx - tabProgress.get());
+    const spring = dist >= 1.4 ? M3_SPRING_TAB_JOURNEY : M3_SPRING_SPATIAL;
+    const controls = animate(tabProgress, targetIdx, spring);
     return () => controls.stop();
   }, [activeTab, tabProgress]);
 
@@ -1552,7 +1558,7 @@ export default function App() {
               className="flex w-[400%] items-start will-change-transform"
             >
               <motion.div
-                style={{ scale: pane0Scale, opacity: pane0Opacity }}
+                style={{ scale: pane0Scale, opacity: pane0Opacity, y: pane0Y }}
                 className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
                 aria-hidden={activeTab !== 'home'}
               >
@@ -1574,7 +1580,7 @@ export default function App() {
               </motion.div>
 
               <motion.div
-                style={{ scale: pane1Scale, opacity: pane1Opacity }}
+                style={{ scale: pane1Scale, opacity: pane1Opacity, y: pane1Y }}
                 className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
                 aria-hidden={activeTab !== 'library'}
               >
@@ -1597,7 +1603,7 @@ export default function App() {
               </motion.div>
 
               <motion.div
-                style={{ scale: pane2Scale, opacity: pane2Opacity }}
+                style={{ scale: pane2Scale, opacity: pane2Opacity, y: pane2Y }}
                 className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
                 aria-hidden={activeTab !== 'playlists'}
               >
@@ -1615,7 +1621,7 @@ export default function App() {
               </motion.div>
 
               <motion.div
-                style={{ scale: pane3Scale, opacity: pane3Opacity }}
+                style={{ scale: pane3Scale, opacity: pane3Opacity, y: pane3Y }}
                 className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
                 aria-hidden={activeTab !== 'settings'}
               >
@@ -1640,7 +1646,10 @@ export default function App() {
                 initial={settings.fluidTransitions ? 'enter' : { opacity: 0 }}
                 animate={settings.fluidTransitions ? 'center' : { opacity: 1 }}
                 exit={settings.fluidTransitions ? 'exit' : { opacity: 0 }}
-                transition={{ duration: settings.fluidTransitions ? 0.14 : 0.08, ease: [0.22, 1, 0.36, 1] }}
+                transition={{
+                  duration: settings.fluidTransitions ? 0.34 : 0.08,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
                 className="will-change-transform"
               >
                 {activeTab === 'home' && (
