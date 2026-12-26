@@ -33,6 +33,71 @@ interface LrcLibTrack {
   duration?: number;
 }
 
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&rsquo;/g, '’')
+    .replace(/&lsquo;/g, '‘')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code)));
+}
+
+function slugifyParoles(input: string): string {
+  return input
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+async function fetchFromParolesNet(
+  artist: string,
+  title: string
+): Promise<{ plainLyrics: string; providerLabel: string } | null> {
+  const aSlug = slugifyParoles(artist);
+  const tSlug = slugifyParoles(title);
+  if (!aSlug || !tSlug) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`https://www.paroles.net/${aSlug}/paroles-${tSlug}`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MusicalApp/1.0)' },
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const match = html.match(
+      /<h2[^>]*>Paroles de la chanson[\s\S]*?<\/h2>\s*<div>([\s\S]*?)<\/div>/i
+    );
+    if (!match?.[1]) return null;
+
+    const cleaned = decodeHtmlEntities(
+      match[1]
+        .replace(/<script[\s\S]*?<\/script>/gi, '')
+        .replace(/<style[\s\S]*?<\/style>/gi, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+    )
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0)
+      .join('\n');
+
+    if (cleaned.split('\n').length < 4) return null;
+    return { plainLyrics: cleaned, providerLabel: 'Paroles.net' };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchFromLrcLib(
   title: string,
   artist: string,
@@ -52,7 +117,7 @@ async function fetchFromLrcLib(
 
     const exactRes = await fetch(`https://lrclib.net/api/get?${exactParams.toString()}`, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'TucanaMusic/1.0' },
+      headers: { 'User-Agent': 'MusicalApp/1.0' },
     });
     clearTimeout(timer);
 
@@ -74,7 +139,7 @@ async function fetchFromLrcLib(
       `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`,
       {
         signal: searchController.signal,
-        headers: { 'User-Agent': 'TucanaMusic/1.0' },
+        headers: { 'User-Agent': 'MusicalApp/1.0' },
       }
     );
     clearTimeout(searchTimer);
@@ -97,16 +162,43 @@ async function fetchFromLrcLib(
       }
     }
   } catch {
-    // Fall through to secondary provider
+    // Fall through to secondary providers
   }
 
-  // Fallback to lyrics.ovh when LRCLIB doesn't have the track
-  if (artist && title) {
+  // Resolve canonical artist/title from Deezer suggest catalog when helpful
+  let resolvedArtist = artist;
+  let resolvedTitle = title;
+  if (!artist || title.includes('-')) {
+    try {
+      const sugCtrl = new AbortController();
+      const sugTimer = setTimeout(() => sugCtrl.abort(), 4500);
+      const sugRes = await fetch(
+        `https://api.lyrics.ovh/suggest/${encodeURIComponent(`${artist} ${title}`.trim())}`,
+        { signal: sugCtrl.signal }
+      );
+      clearTimeout(sugTimer);
+      if (sugRes.ok) {
+        const sugData = (await sugRes.json()) as {
+          data?: Array<{ title?: string; artist?: { name?: string } }>;
+        };
+        const first = sugData.data?.[0];
+        if (first?.artist?.name && first.title) {
+          resolvedArtist = first.artist.name;
+          resolvedTitle = first.title;
+        }
+      }
+    } catch {
+      // Ignore suggest error
+    }
+  }
+
+  // Fallback to lyrics.ovh
+  if (resolvedArtist && resolvedTitle) {
     try {
       const ovhController = new AbortController();
       const ovhTimer = setTimeout(() => ovhController.abort(), 5000);
       const ovhRes = await fetch(
-        `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`,
+        `https://api.lyrics.ovh/v1/${encodeURIComponent(resolvedArtist)}/${encodeURIComponent(resolvedTitle)}`,
         { signal: ovhController.signal }
       );
       clearTimeout(ovhTimer);
@@ -118,9 +210,14 @@ async function fetchFromLrcLib(
         }
       }
     } catch {
-      return null;
+      // Fall through to Paroles.net
     }
+
+    // Fallback to Paroles.net (great French & francophone coverage)
+    const parolesHit = await fetchFromParolesNet(resolvedArtist, resolvedTitle);
+    if (parolesHit) return parolesHit;
   }
+
   return null;
 }
 

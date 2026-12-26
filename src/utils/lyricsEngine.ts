@@ -1,4 +1,5 @@
 import type { LyricLine, Track, TrackMood } from '../types/music';
+import { composeSmartOfflineLyrics } from './offlineLyricModel';
 
 const TIMESTAMP_REGEX = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 
@@ -478,7 +479,8 @@ const FR_PRECHORUS = [
  */
 export function generateOfflineLyrics(
   track: Pick<Track, 'title' | 'artist' | 'album' | 'genre' | 'duration' | 'bpm' | 'mood'>,
-  energyEnvelope?: number[]
+  energyEnvelope?: number[],
+  variationSeed = 0
 ): LyricLine[] {
   const bpm = Math.max(56, Math.min(180, track.bpm || 84));
   const duration = Math.max(30, track.duration || 180);
@@ -487,6 +489,13 @@ export function generateOfflineLyrics(
   const baseInterval = Math.max(5.5, Math.min(12.5, secondsPerBar * barsPerLine));
 
   const lang = detectTrackLanguage(track);
+
+  // Use our embedded rhyming semantic composition model for supported Latin/Malagasy languages
+  const smartLines = composeSmartOfflineLyrics(track, lang, energyEnvelope, variationSeed);
+  if (smartLines && smartLines.length > 0) {
+    return smartLines;
+  }
+
   const frLexicon = MOOD_LEXICON[track.mood] ?? MOOD_LEXICON.calme;
   const localized = lang === 'fr' ? null : MULTILINGUAL_CUES[lang];
   const sections = localized

@@ -58,6 +58,7 @@ import {
   saveTrackMeta,
 } from './utils/storage';
 import { DynamicIsland } from './components/DynamicIsland';
+import { ExpressiveHeader } from './components/ExpressiveHeader';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
@@ -163,6 +164,7 @@ export default function App() {
   const autoFetchAttemptedRef = useRef<Set<string>>(new Set());
   const navHistoryRef = useRef<NavTab[]>([]);
   const handleBackRef = useRef<() => boolean>(() => false);
+  const offlineSeedRef = useRef<Record<string, number>>({});
 
   const smartPlaylists = useMemo(() => buildSmartPlaylists(tracks), [tracks]);
   const allPlaylists = useMemo(
@@ -579,18 +581,24 @@ export default function App() {
   const handleGenerateLyricsOffline = useCallback(() => {
     if (!currentTrack) return;
     setLyricsError(null);
+    const nextSeed = (offlineSeedRef.current[currentTrack.id] ?? -1) + 1;
+    offlineSeedRef.current[currentTrack.id] = nextSeed;
     const lang = detectTrackLanguage(currentTrack).toUpperCase();
-    const lines = generateOfflineLyrics(currentTrack, currentTrack.energyEnvelope);
+    const lines = generateOfflineLyrics(currentTrack, currentTrack.energyEnvelope, nextSeed);
     const nextData: LyricsData = {
       trackId: currentTrack.id,
       source: 'offline-ai',
       synced: true,
       lines,
       updatedAt: Date.now(),
-      providerLabel: `Créées hors ligne · ${lang}`,
+      providerLabel: `Modèle local · ${lang}${nextSeed > 0 ? ` · v${nextSeed + 1}` : ''}`,
     };
     setLyricsCache((prev) => ({ ...prev, [currentTrack.id]: nextData }));
-    showToast(`Paroles créées hors ligne (${lang})`);
+    showToast(
+      nextSeed > 0
+        ? `Nouvelles paroles composées (${lang})`
+        : `Paroles composées hors ligne (${lang})`
+    );
   }, [currentTrack, showToast]);
 
   const handleSearchLyricsOnline = useCallback(
@@ -618,7 +626,7 @@ export default function App() {
 
         if (!result || result.lines.length === 0) {
           setLyricsError(
-            'Aucune parole trouvée dans LRCLIB ni Lyrics.ovh. Essayez de modifier la recherche, cherchez sur Google ou collez les paroles.'
+            'Aucune parole trouvée automatiquement. Essayez Genius, Paroles.net, Google ou collez les paroles.'
           );
           return;
         }
@@ -1128,8 +1136,8 @@ export default function App() {
         <aside className="hidden md:flex flex-col w-60 shrink-0 sticky top-0 h-screen px-4 py-7 border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] pb-24">
           <div className="flex items-center gap-2.5 px-3 mb-9">
             <Disc3 className="h-5 w-5 text-[var(--text-primary)] stroke-[1.7]" aria-hidden="true" />
-            <span className="font-display text-[17px] font-semibold tracking-[-0.025em] whitespace-nowrap">
-              Tucana
+            <span className="font-display text-[18px] font-semibold tracking-[-0.03em] whitespace-nowrap">
+              Musical
             </span>
           </div>
 
@@ -1174,22 +1182,26 @@ export default function App() {
           </div>
         </aside>
 
+        {/* Expressive auto-hiding mobile header ("Musical") strictly below status bar */}
+        <ExpressiveHeader
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          metrics={metrics}
+          activeTabLabel={NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? ''}
+          onOpenPlayer={handleOpenPlayer}
+          onLogoClick={() => {
+            switchTab('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+
         {/* Main view area */}
         <main
-          className={`flex-1 min-w-0 px-4 sm:px-6 md:px-10 pt-safe-top pb-44 md:pb-28 ${
+          className={`flex-1 min-w-0 px-4 sm:px-6 md:px-10 pt-[max(4.4rem,calc(var(--safe-top)+3.85rem))] pb-44 md:pb-28 ${
             settings.dynamicIslandEnabled && !islandDismissed ? 'md:pt-20' : 'md:pt-10'
           }`}
         >
           <div className="max-w-5xl mx-auto">
-            {/* Compact mobile wordmark row */}
-            <div className="flex md:hidden items-center justify-between mb-5 px-1">
-              <div className="flex items-center gap-2">
-                <Disc3 className="h-4.5 w-4.5 text-[var(--text-primary)] stroke-[1.8]" aria-hidden="true" />
-                <span className="font-display text-[17px] font-semibold tracking-[-0.025em]">
-                  Tucana
-                </span>
-              </div>
-            </div>
 
             <AnimatePresence mode="wait" initial={false} custom={navDirection}>
               <motion.div

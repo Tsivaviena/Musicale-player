@@ -194,6 +194,55 @@ export function buildGoogleLyricsUrl(
   return `https://www.google.com/search?q=${encodeURIComponent(`${base} paroles lyrics`)}`;
 }
 
+/**
+ * Builds a direct Genius search URL so users can inspect or copy annotated lyrics in one tap.
+ */
+export function buildGeniusLyricsUrl(
+  title: string,
+  artist: string,
+  fileName?: string,
+  customQuery?: string
+): string {
+  const base =
+    customQuery && customQuery.trim()
+      ? customQuery.trim()
+      : buildDefaultSearchQuery(title, artist, fileName);
+  return `https://genius.com/search?q=${encodeURIComponent(base)}`;
+}
+
+/**
+ * Builds a direct Paroles.net song URL (or Google site search when artist is unknown).
+ */
+export function buildParolesNetUrl(
+  title: string,
+  artist: string,
+  fileName?: string,
+  customQuery?: string
+): string {
+  const slugify = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+  const query = customQuery?.trim();
+  const parsed = query
+    ? parseArtistTitleFromText(query)
+    : isUsableArtist(artist)
+    ? { artist: cleanQueryText(artist), title: cleanQueryText(title) }
+    : parseArtistTitleFromText(fileName || title);
+
+  const aSlug = slugify(parsed.artist);
+  const tSlug = slugify(parsed.title);
+  if (aSlug && tSlug) {
+    return `https://www.paroles.net/${aSlug}/paroles-${tSlug}`;
+  }
+  const base = query || buildDefaultSearchQuery(title, artist, fileName);
+  return `https://www.google.com/search?q=${encodeURIComponent(`site:paroles.net ${base}`)}`;
+}
+
 function tokenize(input: string): string[] {
   return input
     .toLowerCase()
@@ -416,6 +465,64 @@ async function resolveCanonicalTrackViaItunes(
   return bestScore >= 24 ? best : null;
 }
 
+/**
+ * Resolves exact artist/title/artwork via api.lyrics.ovh/suggest (Deezer catalog, CORS ACAO: *).
+ * Strong for French, African, and Malagasy tracks that may be formatted inconsistently locally.
+ */
+async function resolveCanonicalViaLyricsOvhSuggest(
+  query: string,
+  expectedDuration: number
+): Promise<CanonicalTrackHint | null> {
+  if (!query || query.trim().length < 2) return null;
+  const data = await fetchJsonWithTimeout<{
+    data?: Array<{
+      title?: string;
+      duration?: number;
+      artist?: { name?: string };
+      album?: { title?: string; cover_big?: string; cover_medium?: string };
+    }>;
+  }>(`https://api.lyrics.ovh/suggest/${encodeURIComponent(query)}`, 5200);
+
+  const results = data?.data;
+  if (!Array.isArray(results) || results.length === 0) return null;
+
+  const qTokens = new Set(tokenize(query));
+  let best: CanonicalTrackHint | null = null;
+  let bestScore = -Infinity;
+
+  for (const r of results.slice(0, 6)) {
+    const artistName = r.artist?.name?.trim() || '';
+    const trackName = r.title?.trim() || '';
+    if (!artistName || !trackName) continue;
+
+    const combinedTokens = tokenize(`${artistName} ${trackName}`);
+    let hits = 0;
+    for (const tok of new Set(combinedTokens)) {
+      if (qTokens.has(tok)) hits++;
+    }
+    let score = qTokens.size > 0 ? (hits / qTokens.size) * 72 : 0;
+    if (expectedDuration > 15 && typeof r.duration === 'number' && r.duration > 15) {
+      const diff = Math.abs(r.duration - expectedDuration);
+      if (diff <= 5) score += 22;
+      else if (diff <= 15) score += 10;
+      else if (diff > 45) score -= 16;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        title: cleanQueryText(trackName),
+        artist: artistName,
+        album: r.album?.title,
+        duration: r.duration,
+        artworkUrl: r.album?.cover_big || r.album?.cover_medium || null,
+      };
+    }
+  }
+
+  return bestScore >= 24 ? best : null;
+}
+
 async function fetchFromLyricsOvh(
   artist: string,
   title: string,
@@ -537,10 +644,22 @@ export async function searchLyricsOnline(params: {
     }
   }
 
-  // 3) Resolve canonical artist/title via iTunes Search API (fixes messy MP3 filenames & missing tags!)
+  // 3) Resolve canonical artist/title via Deezer (Lyrics.ovh suggest) & iTunes Search API
   const canonicalSeed = queries[0] || buildDefaultSearchQuery(params.title, params.artist, params.fileName);
-  const canonical = await resolveCanonicalTrackViaItunes(canonicalSeed, duration);
-  if (canonical) {
+  const [ovhCanonicalHint, itunesCanonicalHint] = await Promise.all([
+    resolveCanonicalViaLyricsOvhSuggest(canonicalSeed, duration),
+    resolveCanonicalTrackViaItunes(canonicalSeed, duration),
+  ]);
+  const canonicalCandidates: CanonicalTrackHint[] = [];
+  for (const hint of [ovhCanonicalHint, itunesCanonicalHint]) {
+    if (!hint) continue;
+    const dup = canonicalCandidates.some(
+      (c) => c.artist.toLowerCase() === hint.artist.toLowerCase() && c.title.toLowerCase() === hint.title.toLowerCase()
+    );
+    if (!dup) canonicalCandidates.push(hint);
+  }
+
+  for (const canonical of canonicalCandidates) {
     const lrcCanonical = await queryLrcLibExactAndStructured(
       canonical.title,
       canonical.artist,

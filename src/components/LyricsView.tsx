@@ -33,7 +33,9 @@ import {
 } from '../utils/lyricsEngine';
 import {
   buildDefaultSearchQuery,
+  buildGeniusLyricsUrl,
   buildGoogleLyricsUrl,
+  buildParolesNetUrl,
 } from '../utils/onlineLyricsClient';
 
 interface LyricsViewProps {
@@ -163,6 +165,18 @@ export const LyricsView = memo(function LyricsView({
   const intensity = INTENSITY_FACTOR[rhythmIntensity];
   const pulse = isPlaying ? metrics.beatPulse * intensity : 0;
   const googleUrl = buildGoogleLyricsUrl(
+    track.title,
+    track.artist,
+    track.fileName,
+    searchQuery
+  );
+  const geniusUrl = buildGeniusLyricsUrl(
+    track.title,
+    track.artist,
+    track.fileName,
+    searchQuery
+  );
+  const parolesNetUrl = buildParolesNetUrl(
     track.title,
     track.artist,
     track.fileName,
@@ -435,6 +449,37 @@ export const LyricsView = memo(function LyricsView({
                   Chercher
                 </button>
               </div>
+              {isOnline && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2">
+                  <a
+                    href={geniusUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface-muted)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Genius
+                  </a>
+                  <a
+                    href={parolesNetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface-muted)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Paroles.net
+                  </a>
+                  <a
+                    href={googleUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface-muted)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Google
+                  </a>
+                </div>
+              )}
             </motion.form>
           )}
         </AnimatePresence>
@@ -448,15 +493,35 @@ export const LyricsView = memo(function LyricsView({
           <span>{errorMessage}</span>
           <div className="flex flex-wrap items-center gap-2">
             {isOnline && (
-              <a
-                href={googleUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] hover:opacity-85 transition-opacity"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Chercher sur Google
-              </a>
+              <>
+                <a
+                  href={geniusUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] hover:opacity-85 transition-opacity"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Genius
+                </a>
+                <a
+                  href={parolesNetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] hover:opacity-85 transition-opacity"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Paroles.net
+                </a>
+                <a
+                  href={googleUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] hover:opacity-85 transition-opacity"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Google
+                </a>
+              </>
             )}
             <button
               type="button"
