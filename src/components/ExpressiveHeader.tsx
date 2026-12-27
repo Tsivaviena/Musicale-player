@@ -8,17 +8,19 @@ interface ExpressiveHeaderProps {
   isPlaying: boolean;
   metrics: AudioMetrics;
   activeTabLabel: string;
+  scrollTop?: number;
   onOpenPlayer: () => void;
   onLogoClick: () => void;
 }
 
 /**
  * Scroll-reactive Material 3 Expressive mobile header ("Musical"):
- * - Dedicated top status-bar scrim prevents page text from ever colliding with phone status icons.
+ * - Solid opaque status-bar veil prevents scrolled cards from ever bleeding behind status icons.
  * - Automatically glides out on scroll-down for full-screen immersion, and springs back on scroll-up.
  */
 export const ExpressiveHeader = memo(function ExpressiveHeader({
   activeTabLabel,
+  scrollTop,
   onLogoClick,
 }: ExpressiveHeaderProps) {
   const [visible, setVisible] = useState(true);
@@ -26,7 +28,35 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
   const lastYRef = useRef(0);
   const tickingRef = useRef(false);
 
+  // Reset visibility when switching to a different tab
   useEffect(() => {
+    setVisible(true);
+    const y = Math.max(0, scrollTop ?? 0);
+    setScrolled(y > 10);
+    lastYRef.current = y;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTabLabel]);
+
+  // React smoothly when driven by an independent mobile pane scroll container
+  useEffect(() => {
+    if (typeof scrollTop !== 'number') return;
+    const y = Math.max(0, scrollTop);
+    const delta = y - lastYRef.current;
+
+    setScrolled(y > 10);
+    if (y < 24) {
+      setVisible(true);
+    } else if (delta > 8 && y > 56) {
+      setVisible(false);
+    } else if (delta < -6) {
+      setVisible(true);
+    }
+    lastYRef.current = y;
+  }, [scrollTop]);
+
+  // Fallback window scroll listener (when no pane scrollTop is supplied)
+  useEffect(() => {
+    if (typeof scrollTop === 'number') return;
     const onScroll = () => {
       if (tickingRef.current) return;
       tickingRef.current = true;
@@ -35,11 +65,11 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
         const y = Math.max(0, window.scrollY || document.documentElement.scrollTop || 0);
         const delta = y - lastYRef.current;
 
-        setScrolled(y > 14);
+        setScrolled(y > 10);
 
-        if (y < 28) {
+        if (y < 24) {
           setVisible(true);
-        } else if (delta > 8 && y > 64) {
+        } else if (delta > 8 && y > 56) {
           setVisible(false);
         } else if (delta < -6) {
           setVisible(true);
@@ -52,19 +82,17 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
 
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+  }, [scrollTop]);
 
   return (
     <>
-      {/* Fixed subtle safe-area veil strictly protecting Android status bar icons */}
+      {/* Solid safe-area veil strictly protecting Android status bar icons */}
       <div
         aria-hidden="true"
-        className="md:hidden fixed top-0 left-0 right-0 z-30 pointer-events-none transition-colors duration-300"
+        className="md:hidden fixed top-0 left-0 right-0 z-30 pointer-events-none"
         style={{
           height: 'var(--safe-top)',
-          background: scrolled
-            ? 'var(--bg-surface-elevated)'
-            : 'linear-gradient(to bottom, var(--bg-canvas) 65%, transparent 100%)',
+          background: 'var(--bg-canvas)',
         }}
       />
 
@@ -83,10 +111,10 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
         }}
         data-testid="musical-expressive-header"
         data-visible={visible ? 'true' : 'false'}
-        className={`md:hidden fixed left-0 right-0 z-30 px-4 py-2.5 flex items-center justify-between transition-colors duration-200 will-change-transform ${
+        className={`md:hidden fixed left-0 right-0 z-30 px-4 py-2.5 flex items-center justify-between transition-colors duration-150 will-change-transform bg-[var(--bg-canvas)] ${
           scrolled
-            ? 'bg-[var(--bg-canvas)]/96 border-b border-[var(--border-subtle)] shadow-[0_6px_20px_-14px_rgba(0,0,0,0.12)]'
-            : 'bg-transparent border-b border-transparent'
+            ? 'border-b border-[var(--border-subtle)] shadow-[0_6px_18px_-14px_rgba(0,0,0,0.14)]'
+            : 'border-b border-transparent'
         }`}
         style={{
           top: 'var(--safe-top)',

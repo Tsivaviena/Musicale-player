@@ -31,6 +31,7 @@ import type {
 } from '../types/music';
 import { audioEngine } from '../utils/audioEngine';
 import { MINI_PLAYER_HIDE_DELAY_MS, type PlayerSurface } from '../utils/dockMotion';
+import { shouldShowHeroPopup } from '../utils/cardExpand';
 import {
   computeMorphGeometry,
   resolveMorphTarget,
@@ -629,7 +630,7 @@ export function UnifiedPlayerMorph({
   if (!track) return null;
 
   const isVisible = surface !== 'none';
-  const hideHeroOnOtherTab = surface === 'hero' && activeTab !== 'home';
+  const hideHeroOnOtherTab = surface === 'hero' && !shouldShowHeroPopup(surface, activeTab);
   const initialProgress =
     track.duration > 0 ? Math.max(0, Math.min(1, currentTime / track.duration)) : 0;
 

@@ -15,6 +15,7 @@ interface PlaylistsViewProps {
   onOpenCreateModal: () => void;
   onDeletePlaylist: (playlistId: string) => void;
   onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
+  hideBackButton?: boolean;
 }
 
 export const PlaylistsView = memo(function PlaylistsView({
@@ -27,6 +28,7 @@ export const PlaylistsView = memo(function PlaylistsView({
   onOpenCreateModal,
   onDeletePlaylist,
   onRemoveTrackFromPlaylist,
+  hideBackButton = false,
 }: PlaylistsViewProps) {
   const [filter, setFilter] = useState<'all' | 'smart' | 'custom'>('all');
 
@@ -40,14 +42,16 @@ export const PlaylistsView = memo(function PlaylistsView({
 
     return (
       <div className="flex flex-col gap-6">
-        <button
-          type="button"
-          onClick={() => onSelectPlaylist(null)}
-          className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors self-start cursor-pointer"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Retour aux playlists
-        </button>
+        {!hideBackButton && (
+          <button
+            type="button"
+            onClick={() => onSelectPlaylist(null)}
+            className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors self-start cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Retour aux playlists
+          </button>
+        )}
 
         <div className="flex flex-col sm:flex-row sm:items-end gap-6 pb-6 border-b border-[var(--border-subtle)]">
           <ArtworkCover

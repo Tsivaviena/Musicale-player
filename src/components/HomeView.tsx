@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { AudioMetrics, Playlist, Track } from '../types/music';
+import type { CardOriginRect } from '../utils/cardExpand';
 import { buildExtraCategoryCards, type ExtraHomeCategoryCard } from '../utils/dockMotion';
 import {
   formatPlaylistCount,
@@ -33,9 +34,9 @@ interface HomeViewProps {
   onShuffleAll: () => void;
   onTogglePlay: () => void;
   onToggleFavorite: (id: string) => void;
-  onOpenPlaylist: (playlist: Playlist) => void;
-  onOpenLibrary: (initialQuery?: string) => void;
-  onOpenPlaylistsTab: () => void;
+  onOpenPlaylist: (playlist: Playlist, origin?: CardOriginRect) => void;
+  onOpenLibrary: (initialQuery?: string, origin?: CardOriginRect, label?: string) => void;
+  onOpenPlaylistsTab: (origin?: CardOriginRect) => void;
 }
 
 const CATEGORY_ICONS: Record<ExtraHomeCategoryCard['kind'], typeof Disc3> = {
@@ -44,6 +45,17 @@ const CATEGORY_ICONS: Record<ExtraHomeCategoryCard['kind'], typeof Disc3> = {
   genre: Sparkles,
   album: Disc3,
 };
+
+function readCardOrigin(el: HTMLElement, radius: number): CardOriginRect {
+  const r = el.getBoundingClientRect();
+  return {
+    top: r.top,
+    left: r.left,
+    width: r.width,
+    height: r.height,
+    radius,
+  };
+}
 
 /**
  * Redesigned zero-lag Home screen ("L'accueil en un coup d'œil"):
@@ -81,19 +93,20 @@ export const HomeView = memo(function HomeView({
 
   const recentTracks = useMemo(() => getHomeRecentTracks(tracks, 5), [tracks]);
 
-  const handleShortcutClick = (cat: ExtraHomeCategoryCard) => {
+  const handleShortcutClick = (cat: ExtraHomeCategoryCard, el: HTMLElement) => {
+    const origin = readCardOrigin(el, 20);
     if (cat.kind === 'playlist') {
-      onOpenPlaylistsTab();
+      onOpenPlaylistsTab(origin);
     } else {
-      onOpenLibrary(cat.query);
+      onOpenLibrary(cat.query, origin, cat.title);
     }
   };
 
   return (
     <div
       data-testid="home-overview"
-      className={`flex flex-col gap-6 md:gap-9 select-none transition-transform duration-200 ease-out md:translate-y-0 md:pb-0 ${
-        heroSpaceReserved ? 'translate-y-[92px] pb-[92px]' : 'translate-y-0'
+      className={`flex flex-col gap-6 md:gap-9 select-none transition-[padding-top] duration-200 ease-out md:pt-0 ${
+        heroSpaceReserved ? 'pt-[92px]' : 'pt-0'
       }`}
     >
       {/* Top action bar: calm title + direct Search & Shuffle */}
@@ -143,7 +156,7 @@ export const HomeView = memo(function HomeView({
               <button
                 key={mix.id}
                 type="button"
-                onClick={() => onOpenPlaylist(mix)}
+                onClick={(e) => onOpenPlaylist(mix, readCardOrigin(e.currentTarget, 24))}
                 className="group relative aspect-square md:aspect-[4/3] w-full overflow-hidden rounded-[24px] md:rounded-[28px] bg-[var(--bg-surface-muted)] text-left cursor-pointer active:scale-[0.96] transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
               >
                 <div className="absolute inset-0 pointer-events-none transition-transform duration-300 ease-out md:group-hover:scale-[1.04]">
@@ -197,7 +210,7 @@ export const HomeView = memo(function HomeView({
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => handleShortcutClick(cat)}
+                  onClick={(e) => handleShortcutClick(cat, e.currentTarget)}
                   className="flex items-center gap-3 min-h-[56px] px-3.5 py-2.5 rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-left cursor-pointer hover:bg-[var(--bg-surface-muted)]/65 active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] min-w-0"
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-[var(--bg-surface-muted)] text-[var(--text-primary)] shrink-0">
