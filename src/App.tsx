@@ -1395,7 +1395,19 @@ export default function App() {
     },
     [activeTab]
   );
-  const handleSelectPlaylist = useCallback((pl: Playlist | null) => {
+  const handleSelectPlaylist = useCallback((pl: Playlist | null, origin?: CardOriginRect) => {
+    if (pl && origin) {
+      setExpandedCard({
+        id: `pl-${pl.id}`,
+        kind: 'playlist',
+        title: pl.name,
+        subtitle: `${pl.trackIds.length} titre${pl.trackIds.length > 1 ? 's' : ''}`,
+        coverUrl: pl.coverUrl ?? null,
+        playlist: pl,
+        origin,
+      });
+      return;
+    }
     setNavDirection(pl ? 1 : -1);
     setSelectedPlaylistId(pl?.id ?? null);
   }, []);
@@ -1404,10 +1416,6 @@ export default function App() {
       switchTab(tab);
     },
     [switchTab]
-  );
-  const handlePlayFromHome = useCallback(
-    (t: Track) => handlePlayTrack(t, tracksRef.current),
-    [handlePlayTrack]
   );
   const handleShuffleFromHome = useCallback(() => {
     const picked = pickShuffleTrack(tracksRef.current, currentTrackRef.current?.id);
@@ -1516,9 +1524,9 @@ export default function App() {
 
     animate(tabProgress, targetIdx, {
       type: 'spring',
-      stiffness: 295,
-      damping: 29,
-      mass: 0.8,
+      stiffness: 270,
+      damping: 28,
+      mass: 0.85,
       velocity,
     });
 
@@ -1663,7 +1671,9 @@ export default function App() {
                 }}
                 onScroll={(e) => handlePaneScroll('home', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-home"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style] transition-[padding-top] duration-200 ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] transition-[padding-top] duration-200 ${
+                  activeTab !== 'home' ? 'pointer-events-none' : ''
+                } ${
                   heroVisibleOnActiveTab
                     ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
                     : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]'
@@ -1672,16 +1682,9 @@ export default function App() {
               >
                 <HomeView
                   tracks={tracks}
-                  currentTrack={currentTrack}
-                  heroSpaceReserved={false}
                   playlists={allPlaylists}
-                  isPlaying={isPlaying}
-                  metrics={metrics}
                   smartPlaylists={smartPlaylists}
-                  onPlayTrack={handlePlayFromHome}
                   onShuffleAll={handleShuffleFromHome}
-                  onTogglePlay={handleTogglePlay}
-                  onToggleFavorite={handleToggleFavorite}
                   onOpenPlaylist={handleOpenPlaylist}
                   onOpenLibrary={handleOpenLibrary}
                   onOpenPlaylistsTab={handleOpenPlaylistsTab}
@@ -1701,7 +1704,9 @@ export default function App() {
                 }}
                 onScroll={(e) => handlePaneScroll('library', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-library"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style] transition-[padding-top] duration-200 ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] transition-[padding-top] duration-200 ${
+                  activeTab !== 'library' ? 'pointer-events-none' : ''
+                } ${
                   heroVisibleOnActiveTab
                     ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
                     : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]'
@@ -1739,7 +1744,9 @@ export default function App() {
                 }}
                 onScroll={(e) => handlePaneScroll('playlists', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-playlists"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style] transition-[padding-top] duration-200 ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] transition-[padding-top] duration-200 ${
+                  activeTab !== 'playlists' ? 'pointer-events-none' : ''
+                } ${
                   heroVisibleOnActiveTab
                     ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
                     : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]'
@@ -1772,7 +1779,9 @@ export default function App() {
                 }}
                 onScroll={(e) => handlePaneScroll('settings', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-settings"
-                className="w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))] pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style]"
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))] pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] ${
+                  activeTab !== 'settings' ? 'pointer-events-none' : ''
+                }`}
                 aria-hidden={activeTab !== 'settings'}
               >
                 <SettingsView
@@ -1805,16 +1814,9 @@ export default function App() {
                 {activeTab === 'home' && (
                   <HomeView
                     tracks={tracks}
-                    currentTrack={currentTrack}
-                    heroSpaceReserved={false}
                     playlists={allPlaylists}
-                    isPlaying={isPlaying}
-                    metrics={metrics}
                     smartPlaylists={smartPlaylists}
-                    onPlayTrack={handlePlayFromHome}
                     onShuffleAll={handleShuffleFromHome}
-                    onTogglePlay={handleTogglePlay}
-                    onToggleFavorite={handleToggleFavorite}
                     onOpenPlaylist={handleOpenPlaylist}
                     onOpenLibrary={handleOpenLibrary}
                     onOpenPlaylistsTab={handleOpenPlaylistsTab}

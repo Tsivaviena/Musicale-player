@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDownUp, FolderOpen, Heart, ListPlus, RefreshCw, Search, X } from 'lucide-react';
 import type { AudioMetrics, Playlist, SortField, Track } from '../types/music';
@@ -23,6 +23,8 @@ interface LibraryViewProps {
   onImportAudio: () => void;
   onRescanDevice: (requestPermission: boolean) => void;
 }
+
+const VISIBLE_BATCH = 24;
 
 const SORT_LABELS: Array<{ id: SortField; label: string }> = [
   { id: 'recent', label: 'Récents' },
@@ -52,12 +54,18 @@ export const LibraryView = memo(function LibraryView({
   const [sortField, setSortField] = useState<SortField>('recent');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [menuTrackId, setMenuTrackId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_BATCH);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (typeof initialQuery === 'string') {
       setQuery(initialQuery);
     }
   }, [initialQuery]);
+
+  useEffect(() => {
+    setVisibleCount(VISIBLE_BATCH);
+  }, [query, sortField, sortDir]);
 
   const menuTrack = useMemo(
     () => (menuTrackId ? tracks.find((t) => t.id === menuTrackId) ?? null : null),
@@ -73,6 +81,28 @@ export const LibraryView = memo(function LibraryView({
       : tracks;
     return sortTracks(filtered, sortField, sortDir);
   }, [tracks, query, sortField, sortDir]);
+
+  const renderedTracks = useMemo(
+    () => visibleTracks.slice(0, visibleCount),
+    [visibleTracks, visibleCount]
+  );
+  const remainingCount = Math.max(0, visibleTracks.length - renderedTracks.length);
+
+  useEffect(() => {
+    if (remainingCount === 0) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => prev + VISIBLE_BATCH);
+        }
+      },
+      { rootMargin: '240px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [remainingCount, renderedTracks.length]);
 
   const handleSortClick = (field: SortField) => {
     if (sortField === field) {
@@ -216,8 +246,9 @@ export const LibraryView = memo(function LibraryView({
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
-          {visibleTracks.map((track) => {
+        <>
+          <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
+            {renderedTracks.map((track) => {
             const isCurrent = currentTrack?.id === track.id;
             return (
               <div
@@ -302,7 +333,19 @@ export const LibraryView = memo(function LibraryView({
               </div>
             );
           })}
-        </div>
+          </div>
+          {remainingCount > 0 && (
+            <div ref={loadMoreRef} className="flex justify-center pt-1 pb-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + VISIBLE_BATCH)}
+                className="px-4 py-2 rounded-full text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+              >
+                Afficher plus ({remainingCount} restante{remainingCount > 1 ? 's' : ''})
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {/* Top-level playlist picker sheet so it never clips behind the floating dock */}

@@ -44,10 +44,11 @@ export function computeContainerClipInset(
 export const FULLSCREEN_CLIP_INSET = 'inset(0px 0px 0px 0px round 0px)';
 
 /**
- * Expressive Material 3 spatial deck choreography for gliding between pages
+ * Expressive Material 3 asymmetric Vertical/Spatial Portal Deck motion for switching pages
  * (Accueil <-> Bibliothèque <-> Playlists <-> Paramètres).
- * At rest (dist = 0): flat, crisp full-bleed viewport.
- * Mid-transition: gentle recession, rounded card corners, slight directional tilt.
+ * - Outgoing pane (left): lifts upward, recedes deeper, rounds cleanly like a stacked card.
+ * - Incoming pane (right): rises gracefully from below into sharp full-bleed focus.
+ * - At rest (dist = 0): flat, zero transform overhead, razor-crisp edges.
  */
 export function computeExpressivePageMotion(
   tabProgress: number,
@@ -64,11 +65,17 @@ export function computeExpressivePageMotion(
   const eased = dist * dist * (3 - 2 * dist);
   const clampedDir = Math.max(-1, Math.min(1, rawDelta));
 
+  // Asymmetric vertical lift/rise choreography: outgoing lifts (-26px), incoming rises (+38px)
+  const y = rawDelta >= 0 ? eased * 38 * clampedDir : eased * 26 * clampedDir;
+  const scale = rawDelta >= 0 ? 1 - eased * 0.095 : 1 - eased * 0.12;
+  const opacity = rawDelta >= 0 ? 1 - eased * 0.56 : 1 - eased * 0.65;
+  const rotateZ = clampedDir * eased * (rawDelta >= 0 ? 1.15 : 1.35);
+
   return {
-    scale: Number((1 - eased * 0.088).toFixed(4)),
-    opacity: Number((1 - eased * 0.54).toFixed(4)),
-    y: Number((eased * 14).toFixed(2)),
-    borderRadius: Number((eased * 28).toFixed(1)),
-    rotateZ: Number((clampedDir * eased * 0.85).toFixed(3)) || 0,
+    scale: Number(scale.toFixed(4)),
+    opacity: Number(opacity.toFixed(4)),
+    y: Number(y.toFixed(2)) || 0,
+    borderRadius: Number((eased * 34).toFixed(1)),
+    rotateZ: Number(rotateZ.toFixed(3)) || 0,
   };
 }

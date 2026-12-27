@@ -34,7 +34,7 @@ test('computeContainerClipInset matches exact screen bounds and clamps safely', 
   assert.equal(clamped, 'inset(0.0px 0.0px 0.0px 0.0px round 28px)');
 });
 
-test('computeExpressivePageMotion keeps active pane crisp and sculpts mid-flight panes', () => {
+test('computeExpressivePageMotion creates asymmetric lift/rise portal deck transitions', () => {
   assert.deepEqual(computeExpressivePageMotion(1, 1), {
     scale: 1,
     opacity: 1,
@@ -43,16 +43,19 @@ test('computeExpressivePageMotion keeps active pane crisp and sculpts mid-flight
     rotateZ: 0,
   });
 
+  // Incoming right pane rises from below (positive y)
   const rightMid = computeExpressivePageMotion(0.5, 1);
-  assert.ok(rightMid.scale < 1 && rightMid.scale > 0.91);
-  assert.ok(rightMid.opacity < 1 && rightMid.opacity > 0.45);
+  assert.ok(rightMid.scale < 1 && rightMid.scale > 0.9);
+  assert.ok(rightMid.opacity < 1 && rightMid.opacity > 0.4);
+  assert.ok(rightMid.y > 0);
   assert.ok(rightMid.borderRadius > 0);
   assert.ok(rightMid.rotateZ > 0);
 
+  // Outgoing left pane lifts upward (negative y) and recedes deeper
   const leftFar = computeExpressivePageMotion(2, 0);
-  assert.equal(leftFar.scale, 0.912);
-  assert.equal(leftFar.opacity, 0.46);
-  assert.equal(leftFar.y, 14);
-  assert.equal(leftFar.borderRadius, 28);
-  assert.equal(leftFar.rotateZ, -0.85);
+  assert.equal(leftFar.scale, 0.88);
+  assert.equal(leftFar.opacity, 0.35);
+  assert.equal(leftFar.y, -26);
+  assert.equal(leftFar.borderRadius, 34);
+  assert.equal(leftFar.rotateZ, -1.35);
 });

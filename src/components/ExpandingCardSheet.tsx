@@ -48,8 +48,10 @@ interface ExpandingCardSheetProps {
 }
 
 /**
- * Material 3 Container Transform full-screen page emerging directly out of the tapped Home card.
- * Uses GPU-composited clip-path inset animation so text and artwork never distort mid-flight.
+ * Expressive Material 3 Container Transform sheet:
+ * - Dimmed backdrop breathes behind the lifted card
+ * - Card visibly expands out of its exact screen rect via GPU-composited clip-path
+ * - Living cover veil cross-fades straight into the full-screen page contents inside
  */
 export function ExpandingCardSheet({
   card,
@@ -115,126 +117,182 @@ export function ExpandingCardSheet({
     onClose();
   };
 
+  const originClip = card
+    ? computeContainerClipInset(card.origin, vp.w, vp.h)
+    : FULLSCREEN_CLIP_INSET;
+
   return (
     <AnimatePresence>
       {card && (
-        <motion.div
+        <div
           key={card.id}
-          role="dialog"
-          aria-modal="true"
-          aria-label={card.title}
-          data-testid="expanded-card-sheet"
+          className="fixed inset-0 z-[44] pointer-events-none"
           data-no-tab-swipe="true"
-          initial={{
-            clipPath: computeContainerClipInset(card.origin, vp.w, vp.h),
-            opacity: 0.92,
-          }}
-          animate={{
-            clipPath: FULLSCREEN_CLIP_INSET,
-            opacity: 1,
-          }}
-          exit={{
-            clipPath: computeContainerClipInset(card.origin, vp.w, vp.h),
-            opacity: 0.85,
-          }}
-          transition={{
-            clipPath: { duration: 0.42, ease: [0.2, 0.9, 0.24, 1] },
-            opacity: { duration: 0.24, ease: 'easeOut' },
-          }}
-          className="fixed inset-0 z-[44] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden will-change-[clip-path,opacity]"
         >
-          {/* Solid top bar safely clear of status bar & optional hero popup */}
-          <header
-            style={{
-              paddingTop: heroSpaceReserved
-                ? 'max(6.2rem, calc(var(--safe-top) + 5.75rem))'
-                : 'max(0.75rem, calc(var(--safe-top) + 0.5rem))',
+          {/* Breathing depth scrim so the card visibly rises off the screen */}
+          <motion.div
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute inset-0 bg-black/32 dark:bg-black/62 pointer-events-auto"
+            onClick={handleBack}
+          />
+
+          {/* Sculpted Container Transform shell */}
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={card.title}
+            data-testid="expanded-card-sheet"
+            initial={{
+              clipPath: originClip,
+              scale: 0.99,
+              opacity: 0.94,
             }}
-            className="shrink-0 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] px-4 pb-3 flex items-center gap-3 transition-[padding-top] duration-200"
+            animate={{
+              clipPath: FULLSCREEN_CLIP_INSET,
+              scale: 1,
+              opacity: 1,
+            }}
+            exit={{
+              clipPath: originClip,
+              scale: 0.985,
+              opacity: 0.9,
+            }}
+            transition={{
+              clipPath: { duration: 0.46, ease: [0.16, 1, 0.3, 1] },
+              scale: { duration: 0.44, ease: [0.16, 1, 0.3, 1] },
+              opacity: { duration: 0.24, ease: 'easeOut' },
+            }}
+            className="absolute inset-0 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden pointer-events-auto shadow-[0_28px_72px_rgba(0,0,0,0.3)] will-change-[clip-path,transform,opacity]"
           >
-            <button
-              type="button"
-              onClick={handleBack}
-              aria-label="Retour à l'accueil"
-              data-testid="expanded-card-back-btn"
-              className="h-10 w-10 rounded-full flex items-center justify-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] active:scale-90 transition-transform duration-150 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
-            >
-              <ArrowLeft className="h-[18px] w-[18px] stroke-[2]" aria-hidden="true" />
-            </button>
-            <div className="min-w-0 flex-1 flex items-center gap-2.5">
-              {card.coverUrl && (
+            {/* Opening living artwork flash that dissolves cleanly into the revealed page */}
+            {card.coverUrl && (
+              <motion.div
+                aria-hidden="true"
+                initial={{ opacity: 0.92, scale: 1.06 }}
+                animate={{ opacity: 0, scale: 1 }}
+                exit={{ opacity: 0.8, scale: 1.04 }}
+                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-0 z-30"
+              >
                 <ArtworkCover
                   src={card.coverUrl}
-                  alt={card.title}
-                  fallbackHue={card.fallbackHue}
-                  roundedClass="rounded-[10px]"
-                  className="w-8 h-8 shrink-0"
+                  alt=""
+                  roundedClass="rounded-none"
+                  className="w-full h-full"
+                  priority
                 />
-              )}
-              <div className="min-w-0">
-                <p className="font-display text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] truncate leading-tight">
-                  {card.kind === 'playlists' && activePlaylist ? activePlaylist.name : card.title}
-                </p>
-                {card.subtitle && !(card.kind === 'playlists' && activePlaylist) && (
-                  <p className="text-[11.5px] text-[var(--text-muted)] truncate leading-snug">
-                    {card.subtitle}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/72 via-black/24 to-transparent" />
+              </motion.div>
+            )}
+
+            {/* Solid top header clear of status bar & optional hero popup */}
+            <header
+              style={{
+                paddingTop: heroSpaceReserved
+                  ? 'max(6.2rem, calc(var(--safe-top) + 5.75rem))'
+                  : 'max(0.75rem, calc(var(--safe-top) + 0.5rem))',
+              }}
+              className="relative z-10 shrink-0 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] px-4 pb-3 flex items-center gap-3 transition-[padding-top] duration-200"
+            >
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.88 }}
+                onClick={handleBack}
+                aria-label="Retour"
+                data-testid="expanded-card-back-btn"
+                className="h-10 w-10 rounded-full flex items-center justify-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)]"
+              >
+                <ArrowLeft className="h-[18px] w-[18px] stroke-[2]" aria-hidden="true" />
+              </motion.button>
+              <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                {card.coverUrl && (
+                  <ArtworkCover
+                    src={card.coverUrl}
+                    alt={card.title}
+                    fallbackHue={card.fallbackHue}
+                    roundedClass="rounded-[10px]"
+                    className="w-8 h-8 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="font-display text-[16px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] truncate leading-tight">
+                    {card.kind === 'playlists' && activePlaylist ? activePlaylist.name : card.title}
                   </p>
+                  {card.subtitle && !(card.kind === 'playlists' && activePlaylist) && (
+                    <p className="text-[11.5px] text-[var(--text-muted)] truncate leading-snug">
+                      {card.subtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            {/* Inner content emerging gently upward straight from inside the card */}
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.965 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.97 }}
+              transition={{
+                duration: 0.34,
+                delay: 0.08,
+                ease: [0.16, 1, 0.3, 1],
+              }}
+              className="relative z-10 flex-1 overflow-y-auto overscroll-contain soft-scroll px-4 sm:px-6 pt-5 pb-[max(2.5rem,calc(var(--safe-bottom)+1.75rem))] origin-top"
+            >
+              <div className="max-w-5xl mx-auto">
+                {(card.kind === 'playlist' || card.kind === 'playlists') && (
+                  <PlaylistsView
+                    tracks={tracks}
+                    smartPlaylists={smartPlaylists}
+                    customPlaylists={customPlaylists}
+                    selectedPlaylist={
+                      card.kind === 'playlist'
+                        ? activePlaylist
+                        : innerPlaylistId
+                        ? activePlaylist
+                        : null
+                    }
+                    onSelectPlaylist={(pl) => {
+                      if (card.kind === 'playlist' && !pl) {
+                        onClose();
+                      } else {
+                        setInnerPlaylistId(pl?.id ?? null);
+                      }
+                    }}
+                    onPlayTrack={onPlayTrack}
+                    onOpenCreateModal={onOpenCreateModal}
+                    onDeletePlaylist={onDeletePlaylist}
+                    onRemoveTrackFromPlaylist={onRemoveTrackFromPlaylist}
+                    hideBackButton
+                  />
+                )}
+
+                {card.kind === 'library' && (
+                  <LibraryView
+                    tracks={tracks}
+                    currentTrack={currentTrack}
+                    isPlaying={isPlaying}
+                    metrics={metrics}
+                    customPlaylists={customPlaylists}
+                    scanStatus={scanStatus}
+                    isNativeAndroid={isNativeAndroid}
+                    initialQuery={card.query ?? ''}
+                    onPlayTrack={onPlayTrack}
+                    onTogglePlay={onTogglePlay}
+                    onToggleFavorite={onToggleFavorite}
+                    onAddTrackToPlaylist={onAddTrackToPlaylist}
+                    onImportAudio={onImportAudio}
+                    onRescanDevice={onRescanDevice}
+                  />
                 )}
               </div>
-            </div>
-          </header>
-
-          {/* Independent full-height scroll area inside the expanded card */}
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            transition={{ duration: 0.28, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-            className="flex-1 overflow-y-auto overscroll-contain soft-scroll px-4 sm:px-6 pt-5 pb-[max(2.5rem,calc(var(--safe-bottom)+1.75rem))]"
-          >
-            <div className="max-w-5xl mx-auto">
-              {(card.kind === 'playlist' || card.kind === 'playlists') && (
-                <PlaylistsView
-                  tracks={tracks}
-                  smartPlaylists={smartPlaylists}
-                  customPlaylists={customPlaylists}
-                  selectedPlaylist={card.kind === 'playlist' ? activePlaylist : innerPlaylistId ? activePlaylist : null}
-                  onSelectPlaylist={(pl) => {
-                    if (card.kind === 'playlist' && !pl) {
-                      onClose();
-                    } else {
-                      setInnerPlaylistId(pl?.id ?? null);
-                    }
-                  }}
-                  onPlayTrack={onPlayTrack}
-                  onOpenCreateModal={onOpenCreateModal}
-                  onDeletePlaylist={onDeletePlaylist}
-                  onRemoveTrackFromPlaylist={onRemoveTrackFromPlaylist}
-                  hideBackButton
-                />
-              )}
-
-              {card.kind === 'library' && (
-                <LibraryView
-                  tracks={tracks}
-                  currentTrack={currentTrack}
-                  isPlaying={isPlaying}
-                  metrics={metrics}
-                  customPlaylists={customPlaylists}
-                  scanStatus={scanStatus}
-                  isNativeAndroid={isNativeAndroid}
-                  initialQuery={card.query ?? ''}
-                  onPlayTrack={onPlayTrack}
-                  onTogglePlay={onTogglePlay}
-                  onToggleFavorite={onToggleFavorite}
-                  onAddTrackToPlaylist={onAddTrackToPlaylist}
-                  onImportAudio={onImportAudio}
-                  onRescanDevice={onRescanDevice}
-                />
-              )}
-            </div>
+            </motion.div>
           </motion.div>
-        </motion.div>
+        </div>
       )}
     </AnimatePresence>
   );

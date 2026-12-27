@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Disc3 } from 'lucide-react';
 
 interface ArtworkCoverProps {
@@ -10,7 +10,7 @@ interface ArtworkCoverProps {
   priority?: boolean;
 }
 
-export function ArtworkCover({
+export const ArtworkCover = memo(function ArtworkCover({
   src,
   alt,
   fallbackHue = 210,
@@ -69,4 +69,4 @@ export function ArtworkCover({
       )}
     </div>
   );
-}
+});

@@ -2,6 +2,7 @@ import { memo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Play, Plus, Trash2 } from 'lucide-react';
 import type { Playlist, Track } from '../types/music';
+import type { CardOriginRect } from '../utils/cardExpand';
 import { formatDuration } from '../utils/smartPlaylist';
 import { ArtworkCover } from './ArtworkCover';
 
@@ -10,7 +11,7 @@ interface PlaylistsViewProps {
   smartPlaylists: Playlist[];
   customPlaylists: Playlist[];
   selectedPlaylist: Playlist | null;
-  onSelectPlaylist: (playlist: Playlist | null) => void;
+  onSelectPlaylist: (playlist: Playlist | null, origin?: CardOriginRect) => void;
   onPlayTrack: (track: Track, queue?: Track[]) => void;
   onOpenCreateModal: () => void;
   onDeletePlaylist: (playlistId: string) => void;
@@ -221,24 +222,33 @@ export const PlaylistsView = memo(function PlaylistsView({
               Créez votre première playlist manuelle ou intelligente.
             </p>
           ) : (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-5">
               {customPlaylists.map((pl) => (
                 <button
                   key={pl.id}
                   type="button"
-                  onClick={() => onSelectPlaylist(pl)}
-                  className="text-left flex flex-col gap-2.5 p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]/60 transition-colors cursor-pointer"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onSelectPlaylist(pl, {
+                      top: r.top,
+                      left: r.left,
+                      width: r.width,
+                      height: r.height,
+                      radius: 20,
+                    });
+                  }}
+                  className="text-left flex flex-col gap-2.5 p-3 rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]/60 active:scale-[0.95] transition-[transform,background-color] duration-150 cursor-pointer"
                 >
                   <ArtworkCover
                     src={getCover(pl)}
                     alt={pl.name}
-                    roundedClass="rounded-xl"
+                    roundedClass="rounded-[14px]"
                     className="w-full aspect-square"
                   />
                   <div className="min-w-0 px-0.5 pb-0.5">
                     <p className="text-[14px] font-semibold truncate">{pl.name}</p>
-                    <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
-                      {pl.trackIds.length} titres
+                    <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5 tabular-nums">
+                      {pl.trackIds.length} titre{pl.trackIds.length > 1 ? 's' : ''}
                     </p>
                   </div>
                 </button>
@@ -253,29 +263,38 @@ export const PlaylistsView = memo(function PlaylistsView({
           <h2 className="font-display text-lg font-semibold mb-4 text-[var(--text-primary)]">
             Intelligentes
           </h2>
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
             {smartPlaylists.map((pl) => (
               <button
                 key={pl.id}
                 type="button"
-                onClick={() => onSelectPlaylist(pl)}
-                className="text-left flex items-center gap-3.5 p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]/60 transition-colors cursor-pointer"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  onSelectPlaylist(pl, {
+                    top: r.top,
+                    left: r.left,
+                    width: r.width,
+                    height: r.height,
+                    radius: 20,
+                  });
+                }}
+                className="text-left flex items-center gap-3.5 p-3 rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]/60 active:scale-[0.96] transition-[transform,background-color] duration-150 cursor-pointer"
               >
                 <ArtworkCover
                   src={getCover(pl)}
                   alt={pl.name}
-                  roundedClass="rounded-xl"
-                  className="w-16 h-16 sm:w-20 sm:h-20"
+                  roundedClass="rounded-[14px]"
+                  className="w-16 h-16 sm:w-18 sm:h-18"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+                  <p className="text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
                     {pl.name}
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] line-clamp-1 mt-0.5">
                     {pl.description}
                   </p>
-                  <p className="text-[11.5px] text-[var(--text-muted)] mt-1">
-                    {pl.trackIds.length} titres
+                  <p className="text-[11.5px] text-[var(--text-muted)] mt-1 tabular-nums">
+                    {pl.trackIds.length} titre{pl.trackIds.length > 1 ? 's' : ''}
                   </p>
                 </div>
               </button>
