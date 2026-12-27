@@ -124,9 +124,9 @@ interface TucanaWindow extends Window {
 }
 
 const VIEW_VARIANTS = {
-  enter: (dir: number) => ({ opacity: 0, x: dir * 32, scale: 0.91, y: 16 }),
+  enter: (dir: number) => ({ opacity: 0, x: dir * 48, scale: 0.98, y: 0 }),
   center: { opacity: 1, x: 0, scale: 1, y: 0 },
-  exit: (dir: number) => ({ opacity: 0, x: dir * -24, scale: 0.92, y: 8 }),
+  exit: (dir: number) => ({ opacity: 0, x: dir * -36, scale: 0.98, y: 0 }),
 };
 
 export default function App() {
@@ -1572,9 +1572,7 @@ export default function App() {
         {/* Desktop sleek left rail */}
         <aside className="hidden md:flex flex-col w-60 shrink-0 sticky top-0 h-screen px-4 py-7 border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] pb-24">
           <div className="flex items-center gap-2.5 px-3 mb-9">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ink-control)] text-[var(--ink-control-text)] shrink-0 shadow-xs">
-              <AppLogoMark className="h-[18px] w-[18px]" />
-            </span>
+            <AppLogoMark className="h-[30px] w-[30px] shrink-0 drop-shadow-[0_2px_6px_rgba(103,65,217,0.28)]" />
             <span className="font-display text-[18px] font-semibold tracking-[-0.03em] whitespace-nowrap">
               Musical
             </span>

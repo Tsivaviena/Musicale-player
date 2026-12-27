@@ -1,16 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <radialGradient id="bgGlow" cx="32%" cy="22%" r="78%">
-      <stop offset="0%" stop-color="#2c2b28"/>
-      <stop offset="100%" stop-color="#121210"/>
+    <linearGradient id="m3Bg" x1="48" y1="36" x2="464" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4C6EF5"/>
+      <stop offset="56%" stop-color="#6741D9"/>
+      <stop offset="100%" stop-color="#AE3EC9"/>
+    </linearGradient>
+    <radialGradient id="m3WarmGlow" cx="80%" cy="84%" r="62%">
+      <stop offset="0%" stop-color="#FF8787" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#FF8787" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FF8787" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="accentGrad" x1="150" y1="140" x2="370" y2="372" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#faf9f5"/>
-      <stop offset="100%" stop-color="#d7d5cc"/>
+    <radialGradient id="m3SkyGlow" cx="18%" cy="14%" r="54%">
+      <stop offset="0%" stop-color="#74C0FC" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#74C0FC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="m3CoralBar" x1="158" y1="184" x2="158" y2="328" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD8A8"/>
+      <stop offset="100%" stop-color="#FF8787"/>
+    </linearGradient>
+    <linearGradient id="m3MintBar" x1="106" y1="218" x2="106" y2="294" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96F2D7"/>
+      <stop offset="100%" stop-color="#38D9A9"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="124" fill="url(#bgGlow)"/>
-  <path d="M188 158C188 140.4 207.2 129.6 222.2 138.8L374.6 232.8C388.8 241.6 388.8 262.4 374.6 271.2L222.2 365.2C207.2 374.4 188 363.6 188 346V158Z" fill="url(#accentGrad)"/>
-  <rect x="132" y="206" width="24" height="92" rx="12" fill="#faf9f5" fill-opacity="0.9"/>
-  <rect x="92" y="230" width="20" height="44" rx="10" fill="#faf9f5" fill-opacity="0.52"/>
+
+  <rect width="512" height="512" rx="136" fill="url(#m3Bg)"/>
+  <rect width="512" height="512" rx="136" fill="url(#m3WarmGlow)"/>
+  <rect width="512" height="512" rx="136" fill="url(#m3SkyGlow)"/>
+
+  <circle cx="256" cy="256" r="186" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="18"/>
+
+  <rect x="92" y="218" width="28" height="76" rx="14" fill="url(#m3MintBar)"/>
+  <rect x="142" y="182" width="32" height="148" rx="16" fill="url(#m3CoralBar)"/>
+  <path
+    d="M206 168C206 147.8 228.2 135.4 245.5 145.9L384.6 233.9C401 244.1 401 267.9 384.6 278.1L245.5 366.1C228.2 376.6 206 364.2 206 344V168Z"
+    fill="#FFFFFF"
+  />
 </svg>

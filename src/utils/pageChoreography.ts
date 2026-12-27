@@ -42,18 +42,14 @@ export const M3_SPRING_SWIPE_SETTLE = {
   ease: PAGE_TRANSITION_EASE,
 };
 
-export type ChoreographyKind =
-  | 'bloom-zoom' // Accueil <-> Bibliothèque: outgoing slides softly left, incoming blooms slowly from small
-  | 'card-rise' // Bibliothèque <-> Playlists: outgoing softens up-left, incoming rises calmly from below
-  | 'aperture-depth' // Playlists <-> Paramètres: outgoing recedes gently, incoming glides smoothly from the side
-  | 'silk-portal'; // Multi-tab direct jumps (e.g. Accueil <-> Paramètres, Paramètres <-> Bibliothèque)
+export type ChoreographyKind = 'glide-slide';
 
-export function resolveChoreography(fromTab: NavTab, toTab: NavTab): ChoreographyKind {
-  const pair = [fromTab, toTab].sort().join(':');
-  if (pair === 'home:library') return 'bloom-zoom';
-  if (pair === 'library:playlists') return 'card-rise';
-  if (pair === 'playlists:settings') return 'aperture-depth';
-  return 'silk-portal';
+/**
+ * Every tab transition (including Accueil <-> Paramètres) now shares one cohesive,
+ * silky animated horizontal scroll-glide with soft parallax depth.
+ */
+export function resolveChoreography(_fromTab: NavTab, _toTab: NavTab): ChoreographyKind {
+  return 'glide-slide';
 }
 
 function clamp01(v: number): number {
@@ -65,8 +61,9 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Monotonic, silky GPU transform endpoints for a single source -> destination pair
- * (`p = 0` at start, `p = 1` at rest). Always monotonic — zero oscillation or double-flash.
+ * Monotonic, silky GPU horizontal scroll-glide (`p = 0` at start, `p = 1` at rest).
+ * Outgoing page glides gently in parallax underneath while the incoming page sweeps
+ * smoothly into view from the direction of navigation — zero vertical jumps, zero portals.
  */
 export function computePairTransforms(
   p: number,
@@ -77,79 +74,19 @@ export function computePairTransforms(
   const fromIdx = TAB_INDEX[fromTab];
   const toIdx = TAB_INDEX[toTab];
   const dir = toIdx >= fromIdx ? 1 : -1;
-  const kind = resolveChoreography(fromTab, toTab);
 
-  // Symmetric smooth fade right alongside the sine motion (zero frame-1 spike)
-  const outOpacity = clamp01(1 - t);
-  const inOpacity = clamp01(t);
-
-  if (kind === 'bloom-zoom') {
-    // Accueil -> Bibliothèque: Accueil glides gently left, Bibliothèque zooms calmly from small
-    return {
-      outgoing: {
-        xPct: Number(lerp(0, -24 * dir, t).toFixed(3)),
-        yPx: 0,
-        scale: Number(lerp(1, 0.92, t).toFixed(4)),
-        opacity: Number(outOpacity.toFixed(4)),
-      },
-      incoming: {
-        xPct: Number(lerp(12 * dir, 0, t).toFixed(3)),
-        yPx: Number(lerp(8, 0, t).toFixed(2)),
-        scale: Number(lerp(0.76, 1, t).toFixed(4)),
-        opacity: Number(inOpacity.toFixed(4)),
-      },
-    };
-  }
-
-  if (kind === 'card-rise') {
-    // Bibliothèque -> Playlists: calm card-deck rise from below
-    return {
-      outgoing: {
-        xPct: Number(lerp(0, -12 * dir, t).toFixed(3)),
-        yPx: Number(lerp(0, -14 * dir, t).toFixed(2)),
-        scale: Number(lerp(1, 0.91, t).toFixed(4)),
-        opacity: Number(outOpacity.toFixed(4)),
-      },
-      incoming: {
-        xPct: Number(lerp(6 * dir, 0, t).toFixed(3)),
-        yPx: Number(lerp(46 * dir, 0, t).toFixed(2)),
-        scale: Number(lerp(0.86, 1, t).toFixed(4)),
-        opacity: Number(inOpacity.toFixed(4)),
-      },
-    };
-  }
-
-  if (kind === 'aperture-depth') {
-    // Playlists -> Paramètres: gentle depth pullback + calm side glide
-    return {
-      outgoing: {
-        xPct: Number(lerp(0, -12 * dir, t).toFixed(3)),
-        yPx: 0,
-        scale: Number(lerp(1, 0.88, t).toFixed(4)),
-        opacity: Number(outOpacity.toFixed(4)),
-      },
-      incoming: {
-        xPct: Number(lerp(28 * dir, 0, t).toFixed(3)),
-        yPx: 0,
-        scale: Number(lerp(0.92, 1, t).toFixed(4)),
-        opacity: Number(inOpacity.toFixed(4)),
-      },
-    };
-  }
-
-  // Direct multi-tab jump (e.g. Accueil <-> Paramètres, Paramètres <-> Bibliothèque)
   return {
     outgoing: {
-      xPct: Number(lerp(0, -16 * dir, t).toFixed(3)),
-      yPx: Number(lerp(0, -8, t).toFixed(2)),
-      scale: Number(lerp(1, 0.86, t).toFixed(4)),
-      opacity: Number(outOpacity.toFixed(4)),
+      xPct: Number(lerp(0, -30 * dir, t).toFixed(3)),
+      yPx: 0,
+      scale: Number(lerp(1, 0.94, t).toFixed(4)),
+      opacity: Number(clamp01(1 - t).toFixed(4)),
     },
     incoming: {
-      xPct: Number(lerp(18 * dir, 0, t).toFixed(3)),
-      yPx: Number(lerp(20, 0, t).toFixed(2)),
-      scale: Number(lerp(0.82, 1, t).toFixed(4)),
-      opacity: Number(inOpacity.toFixed(4)),
+      xPct: Number(lerp(94 * dir, 0, t).toFixed(3)),
+      yPx: 0,
+      scale: Number(lerp(0.97, 1, t).toFixed(4)),
+      opacity: Number(lerp(0.28, 1, t).toFixed(4)),
     },
   };
 }

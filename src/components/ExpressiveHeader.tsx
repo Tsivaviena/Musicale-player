@@ -125,11 +125,7 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
           onClick={onLogoClick}
           className="flex items-center gap-2.5 min-w-0 cursor-pointer active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] rounded-full pr-2 py-0.5"
         >
-          <span
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] shrink-0 shadow-xs"
-          >
-            <AppLogoMark className="h-[18px] w-[18px]" />
-          </span>
+          <AppLogoMark className="h-[30px] w-[30px] shrink-0 drop-shadow-[0_2px_6px_rgba(103,65,217,0.28)]" />
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="font-display text-[19px] font-semibold tracking-[-0.03em] text-[var(--text-primary)] leading-none">
               Musical
