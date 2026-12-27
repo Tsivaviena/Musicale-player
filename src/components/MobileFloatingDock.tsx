@@ -131,7 +131,7 @@ export const MobileFloatingDock = memo(function MobileFloatingDock({
           scaleY: capsuleScaleY,
           transformOrigin: '50% 100%',
         }}
-        className="pointer-events-auto relative w-full max-w-[440px] h-[64px] rounded-[32px] overflow-hidden backdrop-blur-md m3-dock-surface px-1.5 py-1.5 will-change-transform"
+        className="pointer-events-auto relative w-full max-w-[440px] h-[64px] rounded-[32px] overflow-hidden m3-dock-surface px-1.5 py-1.5 will-change-transform"
       >
         {/* Dynamic artwork-tinted liquid droplet indicator */}
         <div className="absolute inset-x-1.5 inset-y-1.5 pointer-events-none" aria-hidden="true">

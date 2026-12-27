@@ -54,6 +54,7 @@ import {
   subscribeNativePlaybackActions,
   type ScanStatus,
 } from './utils/localMediaScanner';
+import { pickShuffleTrack } from './utils/homeLayout';
 import {
   buildSmartPlaylists,
   extractTrackMetaFromFilename,
@@ -1326,6 +1327,12 @@ export default function App() {
     (t: Track) => handlePlayTrack(t, tracksRef.current),
     [handlePlayTrack]
   );
+  const handleShuffleFromHome = useCallback(() => {
+    const picked = pickShuffleTrack(tracksRef.current, currentTrackRef.current?.id);
+    if (!picked) return;
+    setShuffle(true);
+    handlePlayTrack(picked, tracksRef.current);
+  }, [handlePlayTrack]);
 
   const handleSurfaceChange = useCallback(
     (next: Exclude<PlayerSurface, 'none'>) => {
@@ -1559,7 +1566,7 @@ export default function App() {
             >
               <motion.div
                 style={{ scale: pane0Scale, opacity: pane0Opacity, y: pane0Y }}
-                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top [contain:layout_style]"
                 aria-hidden={activeTab !== 'home'}
               >
                 <HomeView
@@ -1571,6 +1578,7 @@ export default function App() {
                   metrics={metrics}
                   smartPlaylists={smartPlaylists}
                   onPlayTrack={handlePlayFromHome}
+                  onShuffleAll={handleShuffleFromHome}
                   onTogglePlay={handleTogglePlay}
                   onToggleFavorite={handleToggleFavorite}
                   onOpenPlaylist={handleOpenPlaylist}
@@ -1581,7 +1589,7 @@ export default function App() {
 
               <motion.div
                 style={{ scale: pane1Scale, opacity: pane1Opacity, y: pane1Y }}
-                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top [contain:layout_style]"
                 aria-hidden={activeTab !== 'library'}
               >
                 <LibraryView
@@ -1604,7 +1612,7 @@ export default function App() {
 
               <motion.div
                 style={{ scale: pane2Scale, opacity: pane2Opacity, y: pane2Y }}
-                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top [contain:layout_style]"
                 aria-hidden={activeTab !== 'playlists'}
               >
                 <PlaylistsView
@@ -1622,7 +1630,7 @@ export default function App() {
 
               <motion.div
                 style={{ scale: pane3Scale, opacity: pane3Opacity, y: pane3Y }}
-                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top will-change-transform"
+                className="w-1/4 shrink-0 px-4 sm:px-6 origin-top [contain:layout_style]"
                 aria-hidden={activeTab !== 'settings'}
               >
                 <SettingsView
@@ -1662,6 +1670,7 @@ export default function App() {
                     metrics={metrics}
                     smartPlaylists={smartPlaylists}
                     onPlayTrack={handlePlayFromHome}
+                    onShuffleAll={handleShuffleFromHome}
                     onTogglePlay={handleTogglePlay}
                     onToggleFavorite={handleToggleFavorite}
                     onOpenPlaylist={handleOpenPlaylist}

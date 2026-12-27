@@ -18,7 +18,6 @@ interface ExpressiveHeaderProps {
  * - Automatically glides out on scroll-down for full-screen immersion, and springs back on scroll-up.
  */
 export const ExpressiveHeader = memo(function ExpressiveHeader({
-  isPlaying,
   activeTabLabel,
   onLogoClick,
 }: ExpressiveHeaderProps) {
@@ -86,30 +85,23 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
         data-visible={visible ? 'true' : 'false'}
         className={`md:hidden fixed left-0 right-0 z-30 px-4 py-2.5 flex items-center justify-between transition-colors duration-200 will-change-transform ${
           scrolled
-            ? 'bg-[var(--bg-surface-elevated)] backdrop-blur-md border-b border-[var(--border-subtle)] shadow-[0_6px_20px_-14px_rgba(0,0,0,0.12)]'
+            ? 'bg-[var(--bg-canvas)]/96 border-b border-[var(--border-subtle)] shadow-[0_6px_20px_-14px_rgba(0,0,0,0.12)]'
             : 'bg-transparent border-b border-transparent'
         }`}
         style={{
           top: 'var(--safe-top)',
         }}
       >
-        <motion.button
+        <button
           type="button"
-          whileTap={{ scale: 0.94 }}
           onClick={onLogoClick}
-          className="flex items-center gap-2.5 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] rounded-full pr-2 py-0.5"
+          className="flex items-center gap-2.5 min-w-0 cursor-pointer active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] rounded-full pr-2 py-0.5"
         >
-          <motion.span
-            animate={isPlaying ? { rotate: 360 } : { rotate: 0 }}
-            transition={
-              isPlaying
-                ? { duration: 9, repeat: Infinity, ease: 'linear' }
-                : { duration: 0.45, ease: 'easeOut' }
-            }
+          <span
             className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] shrink-0 shadow-xs"
           >
             <Disc3 className="h-4 w-4 stroke-[1.9]" aria-hidden="true" />
-          </motion.span>
+          </span>
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="font-display text-[19px] font-semibold tracking-[-0.03em] text-[var(--text-primary)] leading-none">
               Musical
@@ -129,7 +121,7 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
               )}
             </AnimatePresence>
           </div>
-        </motion.button>
+        </button>
       </motion.header>
     </>
   );

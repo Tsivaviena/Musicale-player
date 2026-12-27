@@ -47,8 +47,10 @@ export function ArtworkCover({
           draggable={false}
           referrerPolicy="no-referrer"
           loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover pointer-events-none transition-transform duration-500 ease-out"
+          className="h-full w-full object-cover pointer-events-none"
         />
       ) : (
         <div className="relative flex h-full w-full items-center justify-center text-white/90">
