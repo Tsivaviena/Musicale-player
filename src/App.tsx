@@ -50,7 +50,7 @@ import {
   shouldShowHeroPopup,
   type CardOriginRect,
 } from './utils/cardExpand';
-import { M3_SPRING_SPATIAL, M3_SPRING_TAB_JOURNEY } from './utils/m3Motion';
+import { M3_SPRING_PANE_ZOOM, M3_SPRING_TAB_JOURNEY } from './utils/m3Motion';
 import {
   isNativeAndroidMediaAvailable,
   notifyNativePlaybackState,
@@ -127,9 +127,9 @@ interface TucanaWindow extends Window {
 }
 
 const VIEW_VARIANTS = {
-  enter: (dir: number) => ({ opacity: 0, x: dir * 24, scale: 0.97, y: 10 }),
+  enter: (dir: number) => ({ opacity: 0, x: dir * 28, scale: 0.94, y: 12 }),
   center: { opacity: 1, x: 0, scale: 1, y: 0 },
-  exit: (dir: number) => ({ opacity: 0, x: dir * -16, scale: 0.98, y: -6 }),
+  exit: (dir: number) => ({ opacity: 0, x: dir * -22, scale: 0.94, y: 8 }),
 };
 
 export default function App() {
@@ -214,23 +214,15 @@ export default function App() {
   const pane0Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).scale);
   const pane0Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).opacity);
   const pane0Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).y);
-  const pane0Radius = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).borderRadius);
-  const pane0Rotate = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).rotateZ);
   const pane1Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).scale);
   const pane1Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).opacity);
   const pane1Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).y);
-  const pane1Radius = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).borderRadius);
-  const pane1Rotate = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).rotateZ);
   const pane2Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).scale);
   const pane2Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).opacity);
   const pane2Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).y);
-  const pane2Radius = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).borderRadius);
-  const pane2Rotate = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).rotateZ);
   const pane3Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).scale);
   const pane3Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).opacity);
   const pane3Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).y);
-  const pane3Radius = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).borderRadius);
-  const pane3Rotate = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).rotateZ);
   const isSwipingTabsRef = useRef(false);
   const tabSwipeRef = useRef<{
     active: boolean;
@@ -303,7 +295,7 @@ export default function App() {
     if (isSwipingTabsRef.current) return;
     const targetIdx = NAV_ORDER[activeTab];
     const dist = Math.abs(targetIdx - tabProgress.get());
-    const spring = dist >= 1.4 ? M3_SPRING_TAB_JOURNEY : M3_SPRING_SPATIAL;
+    const spring = dist >= 1.4 ? M3_SPRING_TAB_JOURNEY : M3_SPRING_PANE_ZOOM;
     const controls = animate(tabProgress, targetIdx, spring);
     return () => controls.stop();
   }, [activeTab, tabProgress]);
@@ -1424,6 +1416,10 @@ export default function App() {
     handlePlayTrack(picked, tracksRef.current);
   }, [handlePlayTrack]);
 
+  const handleReorderQueue = useCallback((nextTrackIds: string[]) => {
+    setQueueIds(nextTrackIds);
+  }, []);
+
   const handleSurfaceChange = useCallback(
     (next: Exclude<PlayerSurface, 'none'>) => {
       setPlayerSurface(next);
@@ -1523,10 +1519,7 @@ export default function App() {
     targetIdx = Math.max(0, Math.min(3, targetIdx));
 
     animate(tabProgress, targetIdx, {
-      type: 'spring',
-      stiffness: 270,
-      damping: 28,
-      mass: 0.85,
+      ...M3_SPRING_PANE_ZOOM,
       velocity,
     });
 
@@ -1663,15 +1656,13 @@ export default function App() {
                   scale: pane0Scale,
                   opacity: pane0Opacity,
                   y: pane0Y,
-                  borderRadius: pane0Radius,
-                  rotateZ: pane0Rotate,
                 }}
                 ref={(el) => {
                   paneRefs.current.home = el;
                 }}
                 onScroll={(e) => handlePaneScroll('home', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-home"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] transition-[padding-top] duration-200 ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] transition-[padding-top] duration-200 ${
                   activeTab !== 'home' ? 'pointer-events-none' : ''
                 } ${
                   heroVisibleOnActiveTab
@@ -1682,8 +1673,11 @@ export default function App() {
               >
                 <HomeView
                   tracks={tracks}
+                  currentTrackId={currentTrackId}
                   playlists={allPlaylists}
                   smartPlaylists={smartPlaylists}
+                  onPlayTrack={handlePlayTrack}
+                  onToggleFavorite={handleToggleFavorite}
                   onShuffleAll={handleShuffleFromHome}
                   onOpenPlaylist={handleOpenPlaylist}
                   onOpenLibrary={handleOpenLibrary}
@@ -1696,15 +1690,13 @@ export default function App() {
                   scale: pane1Scale,
                   opacity: pane1Opacity,
                   y: pane1Y,
-                  borderRadius: pane1Radius,
-                  rotateZ: pane1Rotate,
                 }}
                 ref={(el) => {
                   paneRefs.current.library = el;
                 }}
                 onScroll={(e) => handlePaneScroll('library', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-library"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] transition-[padding-top] duration-200 ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] transition-[padding-top] duration-200 ${
                   activeTab !== 'library' ? 'pointer-events-none' : ''
                 } ${
                   heroVisibleOnActiveTab
@@ -1736,15 +1728,13 @@ export default function App() {
                   scale: pane2Scale,
                   opacity: pane2Opacity,
                   y: pane2Y,
-                  borderRadius: pane2Radius,
-                  rotateZ: pane2Rotate,
                 }}
                 ref={(el) => {
                   paneRefs.current.playlists = el;
                 }}
                 onScroll={(e) => handlePaneScroll('playlists', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-playlists"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] transition-[padding-top] duration-200 ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] transition-[padding-top] duration-200 ${
                   activeTab !== 'playlists' ? 'pointer-events-none' : ''
                 } ${
                   heroVisibleOnActiveTab
@@ -1771,15 +1761,13 @@ export default function App() {
                   scale: pane3Scale,
                   opacity: pane3Opacity,
                   y: pane3Y,
-                  borderRadius: pane3Radius,
-                  rotateZ: pane3Rotate,
                 }}
                 ref={(el) => {
                   paneRefs.current.settings = el;
                 }}
                 onScroll={(e) => handlePaneScroll('settings', e.currentTarget.scrollTop)}
                 data-testid="mobile-pane-settings"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))] pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center [contain:layout_style_paint] ${
+                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))] pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] ${
                   activeTab !== 'settings' ? 'pointer-events-none' : ''
                 }`}
                 aria-hidden={activeTab !== 'settings'}
@@ -1814,8 +1802,11 @@ export default function App() {
                 {activeTab === 'home' && (
                   <HomeView
                     tracks={tracks}
+                    currentTrackId={currentTrackId}
                     playlists={allPlaylists}
                     smartPlaylists={smartPlaylists}
+                    onPlayTrack={handlePlayTrack}
+                    onToggleFavorite={handleToggleFavorite}
                     onShuffleAll={handleShuffleFromHome}
                     onOpenPlaylist={handleOpenPlaylist}
                     onOpenLibrary={handleOpenLibrary}
@@ -1925,6 +1916,7 @@ export default function App() {
             }
             onToggleFavorite={handleToggleFavorite}
             onSelectTrack={(t) => handlePlayTrack(t)}
+            onReorderQueue={handleReorderQueue}
             onSearchLyricsOnline={(allowGen, customQuery) =>
               void handleSearchLyricsOnline(allowGen, customQuery)
             }
@@ -1993,6 +1985,7 @@ export default function App() {
             }
             onToggleFavorite={handleToggleFavorite}
             onSelectTrack={(t) => handlePlayTrack(t)}
+            onReorderQueue={handleReorderQueue}
             onSearchLyricsOnline={(allowGen, customQuery) =>
               void handleSearchLyricsOnline(allowGen, customQuery)
             }

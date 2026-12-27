@@ -42,6 +42,7 @@ import { audioEngine } from '../utils/audioEngine';
 import { formatDuration } from '../utils/smartPlaylist';
 import { ArtworkCover } from './ArtworkCover';
 import { LyricsView } from './LyricsView';
+import { ReorderableQueueList } from './ReorderableQueueList';
 import { RhythmVisualizer } from './RhythmVisualizer';
 import { WaveformBars } from './WaveformBars';
 
@@ -72,6 +73,7 @@ interface NowPlayingSheetProps {
   onCycleRepeat: () => void;
   onToggleFavorite: (id: string) => void;
   onSelectTrack: (track: Track) => void;
+  onReorderQueue: (nextTrackIds: string[]) => void;
   onSearchLyricsOnline: (allowGenerate: boolean, customQuery?: string) => void;
   onGenerateLyricsOffline: () => void;
   onImportLrc: (file: File) => void;
@@ -116,6 +118,7 @@ export function NowPlayingSheet({
   onCycleRepeat,
   onToggleFavorite,
   onSelectTrack,
+  onReorderQueue,
   onSearchLyricsOnline,
   onGenerateLyricsOffline,
   onImportLrc,
@@ -524,7 +527,7 @@ export function NowPlayingSheet({
                 [
                   { id: 'player', label: 'Lecture' },
                   { id: 'lyrics', label: 'Paroles' },
-                  { id: 'queue', label: 'File' },
+                  { id: 'queue', label: 'Liste' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -779,7 +782,7 @@ export function NowPlayingSheet({
                     />
                   )}
                   <ListMusic className="relative z-10 h-3.5 w-3.5" />
-                  <span className="relative z-10">File d’attente</span>
+                  <span className="relative z-10">Liste</span>
                 </button>
               </div>
 
@@ -831,54 +834,15 @@ export function NowPlayingSheet({
                       transition={{ duration: 0.2 }}
                       className="h-full overflow-y-auto soft-scroll pr-1"
                     >
-                      <div className="flex flex-col divide-y divide-[var(--border-subtle)]">
-                        {queue.map((item) => {
-                          const isCurrent = item.id === track.id;
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => onSelectTrack(item)}
-                              className={`flex items-center gap-3.5 py-3 px-2 rounded-xl text-left transition-colors cursor-pointer ${
-                                isCurrent
-                                  ? 'bg-[var(--bg-surface-muted)]'
-                                  : 'hover:bg-[var(--bg-surface-muted)]/60'
-                              }`}
-                            >
-                              <ArtworkCover
-                                src={item.artworkUrl}
-                                alt={item.title}
-                                fallbackHue={item.fallbackHue}
-                                roundedClass="rounded-lg"
-                                className="w-11 h-11"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <p className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
-                                  {item.title}
-                                </p>
-                                <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                                  {item.artist} ·{' '}
-                                  {item.album && !/^music$/i.test(item.album.trim())
-                                    ? item.album
-                                    : 'Bibliothèque locale'}
-                                </p>
-                              </div>
-                              {isCurrent ? (
-                                <WaveformBars
-                                  bars={metrics.bars}
-                                  count={4}
-                                  isPlaying={isPlaying}
-                                  className="h-3.5 gap-[2px] text-[var(--text-primary)]"
-                                />
-                              ) : (
-                                <span className="text-[12px] font-mono tabular-nums text-[var(--text-muted)]">
-                                  {formatDuration(item.duration)}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      <ReorderableQueueList
+                        queue={queue}
+                        currentTrackId={track.id}
+                        isPlaying={isPlaying}
+                        metrics={metrics}
+                        showAlbum
+                        onSelectTrack={onSelectTrack}
+                        onReorderQueue={onReorderQueue}
+                      />
                     </motion.div>
                   )}
                 </AnimatePresence>

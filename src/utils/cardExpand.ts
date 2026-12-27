@@ -44,11 +44,13 @@ export function computeContainerClipInset(
 export const FULLSCREEN_CLIP_INSET = 'inset(0px 0px 0px 0px round 0px)';
 
 /**
- * Expressive Material 3 asymmetric Vertical/Spatial Portal Deck motion for switching pages
+ * Silky Material 3 Expressive Zoom-Lens transition for main page navigation
  * (Accueil <-> Bibliothèque <-> Playlists <-> Paramètres).
- * - Outgoing pane (left): lifts upward, recedes deeper, rounds cleanly like a stacked card.
- * - Incoming pane (right): rises gracefully from below into sharp full-bleed focus.
- * - At rest (dist = 0): flat, zero transform overhead, razor-crisp edges.
+ * Modeled directly after the fullscreen player's loved zoom/dezoom ribbon:
+ * - Pure GPU-composited scale + opacity + subtle vertical breathing (zero rotateZ skew,
+ *   zero borderRadius re-rasterization jank during multi-tab journeys).
+ * - Focused page sits razor-sharp at scale 1, opacity 1, y 0.
+ * - Neighboring & passing pages gracefully recede and emerge with organic depth.
  */
 export function computeExpressivePageMotion(
   tabProgress: number,
@@ -60,22 +62,15 @@ export function computeExpressivePageMotion(
   borderRadius: number;
   rotateZ: number;
 } {
-  const rawDelta = paneIndex - tabProgress;
-  const dist = Math.min(1, Math.abs(rawDelta));
+  const dist = Math.min(1, Math.abs(paneIndex - tabProgress));
+  // Quintic-like gentle ease curve for an ultra-fluid, unhurried lens transition
   const eased = dist * dist * (3 - 2 * dist);
-  const clampedDir = Math.max(-1, Math.min(1, rawDelta));
-
-  // Asymmetric vertical lift/rise choreography: outgoing lifts (-26px), incoming rises (+38px)
-  const y = rawDelta >= 0 ? eased * 38 * clampedDir : eased * 26 * clampedDir;
-  const scale = rawDelta >= 0 ? 1 - eased * 0.095 : 1 - eased * 0.12;
-  const opacity = rawDelta >= 0 ? 1 - eased * 0.56 : 1 - eased * 0.65;
-  const rotateZ = clampedDir * eased * (rawDelta >= 0 ? 1.15 : 1.35);
 
   return {
-    scale: Number(scale.toFixed(4)),
-    opacity: Number(opacity.toFixed(4)),
-    y: Number(y.toFixed(2)) || 0,
-    borderRadius: Number((eased * 34).toFixed(1)),
-    rotateZ: Number(rotateZ.toFixed(3)) || 0,
+    scale: Number((1 - eased * 0.115).toFixed(4)),
+    opacity: Number((1 - eased * 0.62).toFixed(4)),
+    y: Number((eased * 14).toFixed(2)) || 0,
+    borderRadius: 0,
+    rotateZ: 0,
   };
 }

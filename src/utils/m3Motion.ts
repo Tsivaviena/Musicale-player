@@ -34,24 +34,24 @@ export const M3_SPRING_DETENT = {
 
 /**
  * Silky, unhurried spatial spring for multi-tab journeys (e.g. Accueil <-> Paramètres)
- * so transitions feel sculpted and continuous rather than abrupt.
+ * modeled after the player's fluid zoom/dezoom glide — zero abruptness, zero harsh bounce.
  */
 export const M3_SPRING_TAB_JOURNEY = {
   type: 'spring' as const,
-  stiffness: 235,
-  damping: 27,
-  mass: 0.92,
+  stiffness: 190,
+  damping: 26,
+  mass: 0.98,
 };
 
 /**
  * Expressive depth spring for the fullscreen player's 3-pane ribbon
- * (Lecture <-> Paroles <-> File).
+ * (Lecture <-> Paroles <-> Liste) and adjacent main tab glides.
  */
 export const M3_SPRING_PANE_ZOOM = {
   type: 'spring' as const,
-  stiffness: 320,
+  stiffness: 290,
   damping: 30,
-  mass: 0.78,
+  mass: 0.82,
 };
 
 /**

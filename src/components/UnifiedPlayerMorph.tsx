@@ -47,6 +47,7 @@ import {
 } from '../utils/m3Motion';
 import { ArtworkCover } from './ArtworkCover';
 import { LyricsView } from './LyricsView';
+import { ReorderableQueueList } from './ReorderableQueueList';
 import { RhythmVisualizer } from './RhythmVisualizer';
 import { WaveformBars } from './WaveformBars';
 import { WavySeekbar } from './WavySeekbar';
@@ -78,6 +79,7 @@ interface UnifiedPlayerMorphProps {
   onCycleRepeat: () => void;
   onToggleFavorite: (id: string) => void;
   onSelectTrack: (track: Track) => void;
+  onReorderQueue: (nextTrackIds: string[]) => void;
   onSearchLyricsOnline: (allowGenerate: boolean, customQuery?: string) => void;
   onGenerateLyricsOffline: () => void;
   onImportLrc: (file: File) => void;
@@ -146,6 +148,7 @@ export function UnifiedPlayerMorph({
   onCycleRepeat,
   onToggleFavorite,
   onSelectTrack,
+  onReorderQueue,
   onSearchLyricsOnline,
   onGenerateLyricsOffline,
   onImportLrc,
@@ -948,7 +951,7 @@ export function UnifiedPlayerMorph({
                 [
                   { id: 'player', label: 'Lecture' },
                   { id: 'lyrics', label: 'Paroles' },
-                  { id: 'queue', label: 'File' },
+                  { id: 'queue', label: 'Liste' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -1210,7 +1213,7 @@ export function UnifiedPlayerMorph({
                 />
               </motion.div>
 
-              {/* Pane 2: File */}
+              {/* Pane 2: Liste (manuellement réorganisable par appui long ou poignée) */}
               <motion.div
                 style={{ scale: pane2Scale, opacity: pane2Opacity, y: pane2Y }}
                 aria-hidden={mobilePane !== 'queue'}
@@ -1218,45 +1221,16 @@ export function UnifiedPlayerMorph({
               >
                 <div
                   data-sheet-scroll="true"
-                  className="flex-1 min-h-0 overflow-y-auto soft-scroll flex flex-col gap-1.5"
+                  className="flex-1 min-h-0 overflow-y-auto soft-scroll"
                 >
-                  {queue.map((item) => {
-                    const active = item.id === track.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          if (performance.now() - draggedAtRef.current < 220) return;
-                          onSelectTrack(item);
-                        }}
-                        className={`flex items-center gap-3 p-2.5 rounded-[18px] text-left cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-[var(--bg-surface)] border border-[var(--border-strong)]'
-                            : 'hover:bg-[var(--bg-surface-muted)]/60'
-                        }`}
-                      >
-                        <ArtworkCover
-                          src={item.artworkUrl}
-                          alt={item.title}
-                          fallbackHue={item.fallbackHue}
-                          roundedClass="rounded-[12px]"
-                          className="w-11 h-11"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[14px] font-medium truncate text-[var(--text-primary)]">
-                            {item.title}
-                          </p>
-                          <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                            {item.artist}
-                          </p>
-                        </div>
-                        <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
-                          {formatDuration(item.duration)}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  <ReorderableQueueList
+                    queue={queue}
+                    currentTrackId={track.id}
+                    isPlaying={isPlaying}
+                    onSelectTrack={onSelectTrack}
+                    onReorderQueue={onReorderQueue}
+                    draggedAtRef={draggedAtRef}
+                  />
                 </div>
               </motion.div>
             </motion.div>
