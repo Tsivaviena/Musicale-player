@@ -15,30 +15,37 @@ export interface PageLayerTransform {
 }
 
 /**
- * Slow, organic, slightly elastic Material 3 Expressive spring calibrated for
- * graceful page-to-page choreography with a refined ~3% elastic overshoot.
+ * Ultra-slow, serene, single-curve symmetric timing (zero double-bounce,
+ * zero overshoot reversal, zero front-loaded burst).
  */
-export const M3_SPRING_ELASTIC_PAGE = {
-  type: 'spring' as const,
-  stiffness: 155,
-  damping: 18.5,
-  mass: 1.05,
+export const PAGE_TRANSITION_DURATION_S = 0.75;
+export const PAGE_TRANSITION_EASE = [0.37, 0, 0.63, 1] as const;
+
+export function easeInOutSine(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 0.5 - 0.5 * Math.cos(Math.PI * c);
+}
+
+export const M3_CALM_PAGE_TRANSITION = {
+  duration: PAGE_TRANSITION_DURATION_S,
+  ease: PAGE_TRANSITION_EASE,
 };
 
 /**
- * Gentle settling spring used when snapping back after a short horizontal finger swipe.
+ * Kept as named export for desktop / shared transitions so everything moves at
+ * one harmonious, ultra-calm luxury pace with zero jerky rebound.
  */
+export const M3_SPRING_ELASTIC_PAGE = M3_CALM_PAGE_TRANSITION;
+
 export const M3_SPRING_SWIPE_SETTLE = {
-  type: 'spring' as const,
-  stiffness: 175,
-  damping: 20,
-  mass: 1.0,
+  duration: 0.56,
+  ease: PAGE_TRANSITION_EASE,
 };
 
 export type ChoreographyKind =
-  | 'bloom-zoom' // Accueil <-> Bibliothèque: outgoing slides left, incoming blooms from small with elastic zoom
-  | 'card-rise' // Bibliothèque <-> Playlists: outgoing softens up-left, incoming rises gracefully from below
-  | 'aperture-depth' // Playlists <-> Paramètres: outgoing pulls into depth, incoming slides calmly from the side
+  | 'bloom-zoom' // Accueil <-> Bibliothèque: outgoing slides softly left, incoming blooms slowly from small
+  | 'card-rise' // Bibliothèque <-> Playlists: outgoing softens up-left, incoming rises calmly from below
+  | 'aperture-depth' // Playlists <-> Paramètres: outgoing recedes gently, incoming glides smoothly from the side
   | 'silk-portal'; // Multi-tab direct jumps (e.g. Accueil <-> Paramètres, Paramètres <-> Bibliothèque)
 
 export function resolveChoreography(fromTab: NavTab, toTab: NavTab): ChoreographyKind {
@@ -58,94 +65,90 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Computes pure GPU-composited transforms (x%, y px, scale, opacity) for a single
- * transition progress `p` (0 = resting on `fromTab`, 1 = resting on `toTab`).
- *
- * Importantly, `p` is NOT clamped for spatial properties (x, y, scale) so spring
- * overshoot (e.g. 1.032) produces a genuine soft elastic bounce on arrival, while
- * opacity stays safely clamped to [0, 1].
+ * Monotonic, silky GPU transform endpoints for a single source -> destination pair
+ * (`p = 0` at start, `p = 1` at rest). Always monotonic — zero oscillation or double-flash.
  */
 export function computePairTransforms(
   p: number,
   fromTab: NavTab,
   toTab: NavTab
 ): { outgoing: PageLayerTransform; incoming: PageLayerTransform } {
+  const t = clamp01(p);
   const fromIdx = TAB_INDEX[fromTab];
   const toIdx = TAB_INDEX[toTab];
   const dir = toIdx >= fromIdx ? 1 : -1;
   const kind = resolveChoreography(fromTab, toTab);
-  const alphaP = clamp01(p);
-  // Subtle eased opacity so the outgoing page gracefully yields before overshoot lands
-  const outOpacity = clamp01(1 - Math.pow(alphaP, 0.85) * 1.08);
-  const inOpacity = clamp01(Math.pow(alphaP, 0.72) * 1.12);
+
+  // Symmetric smooth fade right alongside the sine motion (zero frame-1 spike)
+  const outOpacity = clamp01(1 - t);
+  const inOpacity = clamp01(t);
 
   if (kind === 'bloom-zoom') {
-    // Accueil -> Bibliothèque: Accueil slides slowly left, Bibliothèque blooms from small (0.72 -> 1 -> subtle elastic!)
+    // Accueil -> Bibliothèque: Accueil glides gently left, Bibliothèque zooms calmly from small
     return {
       outgoing: {
-        xPct: Number(lerp(0, -28 * dir, p).toFixed(3)),
+        xPct: Number(lerp(0, -24 * dir, t).toFixed(3)),
         yPx: 0,
-        scale: Number(lerp(1, 0.91, p).toFixed(4)),
+        scale: Number(lerp(1, 0.92, t).toFixed(4)),
         opacity: Number(outOpacity.toFixed(4)),
       },
       incoming: {
-        xPct: Number(lerp(14 * dir, 0, p).toFixed(3)),
-        yPx: Number(lerp(10, 0, p).toFixed(2)),
-        scale: Number(lerp(0.72, 1, p).toFixed(4)),
+        xPct: Number(lerp(12 * dir, 0, t).toFixed(3)),
+        yPx: Number(lerp(8, 0, t).toFixed(2)),
+        scale: Number(lerp(0.76, 1, t).toFixed(4)),
         opacity: Number(inOpacity.toFixed(4)),
       },
     };
   }
 
   if (kind === 'card-rise') {
-    // Bibliothèque -> Playlists: calm card-deck rise from below with elastic fan settle
+    // Bibliothèque -> Playlists: calm card-deck rise from below
     return {
       outgoing: {
-        xPct: Number(lerp(0, -16 * dir, p).toFixed(3)),
-        yPx: Number(lerp(0, -18 * dir, p).toFixed(2)),
-        scale: Number(lerp(1, 0.88, p).toFixed(4)),
+        xPct: Number(lerp(0, -12 * dir, t).toFixed(3)),
+        yPx: Number(lerp(0, -14 * dir, t).toFixed(2)),
+        scale: Number(lerp(1, 0.91, t).toFixed(4)),
         opacity: Number(outOpacity.toFixed(4)),
       },
       incoming: {
-        xPct: Number(lerp(8 * dir, 0, p).toFixed(3)),
-        yPx: Number(lerp(56 * dir, 0, p).toFixed(2)),
-        scale: Number(lerp(0.84, 1, p).toFixed(4)),
+        xPct: Number(lerp(6 * dir, 0, t).toFixed(3)),
+        yPx: Number(lerp(46 * dir, 0, t).toFixed(2)),
+        scale: Number(lerp(0.86, 1, t).toFixed(4)),
         opacity: Number(inOpacity.toFixed(4)),
       },
     };
   }
 
   if (kind === 'aperture-depth') {
-    // Playlists -> Paramètres: outgoing pulls into calm depth, incoming glides elegantly from the side
+    // Playlists -> Paramètres: gentle depth pullback + calm side glide
     return {
       outgoing: {
-        xPct: Number(lerp(0, -14 * dir, p).toFixed(3)),
+        xPct: Number(lerp(0, -12 * dir, t).toFixed(3)),
         yPx: 0,
-        scale: Number(lerp(1, 0.84, p).toFixed(4)),
+        scale: Number(lerp(1, 0.88, t).toFixed(4)),
         opacity: Number(outOpacity.toFixed(4)),
       },
       incoming: {
-        xPct: Number(lerp(36 * dir, 0, p).toFixed(3)),
+        xPct: Number(lerp(28 * dir, 0, t).toFixed(3)),
         yPx: 0,
-        scale: Number(lerp(0.9, 1, p).toFixed(4)),
+        scale: Number(lerp(0.92, 1, t).toFixed(4)),
         opacity: Number(inOpacity.toFixed(4)),
       },
     };
   }
 
-  // Multi-tab direct jump (e.g. Accueil <-> Paramètres, Paramètres <-> Bibliothèque):
-  // zero whipping past intermediate tabs — smooth silk zoom portal straight between the two pages!
+  // Direct multi-tab jump (e.g. Accueil <-> Paramètres, Paramètres <-> Bibliothèque)
   return {
     outgoing: {
-      xPct: Number(lerp(0, -20 * dir, p).toFixed(3)),
-      yPx: Number(lerp(0, -10, p).toFixed(2)),
-      scale: Number(lerp(1, 0.82, p).toFixed(4)),
+      xPct: Number(lerp(0, -16 * dir, t).toFixed(3)),
+      yPx: Number(lerp(0, -8, t).toFixed(2)),
+      scale: Number(lerp(1, 0.86, t).toFixed(4)),
       opacity: Number(outOpacity.toFixed(4)),
     },
     incoming: {
-      xPct: Number(lerp(22 * dir, 0, p).toFixed(3)),
-      yPx: Number(lerp(26, 0, p).toFixed(2)),
-      scale: Number(lerp(0.78, 1, p).toFixed(4)),
+      xPct: Number(lerp(18 * dir, 0, t).toFixed(3)),
+      yPx: Number(lerp(20, 0, t).toFixed(2)),
+      scale: Number(lerp(0.82, 1, t).toFixed(4)),
       opacity: Number(inOpacity.toFixed(4)),
     },
   };

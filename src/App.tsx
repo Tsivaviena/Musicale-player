@@ -46,7 +46,6 @@ import {
   shouldShowHeroPopup,
   type CardOriginRect,
 } from './utils/cardExpand';
-import { M3_SPRING_ELASTIC_PAGE } from './utils/pageChoreography';
 import {
   isNativeAndroidMediaAvailable,
   notifyNativePlaybackState,
@@ -1731,7 +1730,7 @@ export default function App() {
                 exit={settings.fluidTransitions ? 'exit' : { opacity: 0 }}
                 transition={
                   settings.fluidTransitions
-                    ? M3_SPRING_ELASTIC_PAGE
+                    ? { duration: 0.42, ease: [0.37, 0, 0.63, 1] }
                     : { duration: 0.08 }
                 }
                 className="will-change-transform"

@@ -1,16 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  animate,
-  motion,
-  useMotionValue,
-  useTransform,
-  type MotionValue,
-} from 'framer-motion';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { type MotionValue } from 'framer-motion';
 import type { NavTab } from '../types/music';
 import {
   computePairTransforms,
-  M3_SPRING_ELASTIC_PAGE,
+  easeInOutSine,
+  M3_SPRING_SWIPE_SETTLE,
+  PAGE_TRANSITION_DURATION_S,
   TAB_INDEX,
+  type PageLayerTransform,
 } from '../utils/pageChoreography';
 
 interface MobilePageDeckProps {
@@ -30,48 +27,32 @@ interface MobilePageDeckProps {
 
 const ALL_TABS: readonly NavTab[] = ['home', 'library', 'playlists', 'settings'];
 
-function useLayerMotion(
-  tab: NavTab,
-  pairProgress: MotionValue<number>,
-  fromTab: NavTab,
-  toTab: NavTab,
-  isTransitioning: boolean
+function formatTransform(t: PageLayerTransform): string {
+  return `translate3d(${t.xPct.toFixed(3)}%, ${t.yPx.toFixed(2)}px, 0) scale(${t.scale.toFixed(4)})`;
+}
+
+function applyDirectStyle(
+  el: HTMLDivElement | null | undefined,
+  t: PageLayerTransform,
+  zIndex: number,
+  visible: boolean,
+  pointerEvents: 'auto' | 'none'
 ) {
-  const x = useTransform(pairProgress, (p) => {
-    if (!isTransitioning) return '0%';
-    const t = computePairTransforms(p, fromTab, toTab);
-    if (tab === fromTab) return `${t.outgoing.xPct}%`;
-    if (tab === toTab) return `${t.incoming.xPct}%`;
-    return '0%';
-  });
-  const y = useTransform(pairProgress, (p) => {
-    if (!isTransitioning) return 0;
-    const t = computePairTransforms(p, fromTab, toTab);
-    if (tab === fromTab) return t.outgoing.yPx;
-    if (tab === toTab) return t.incoming.yPx;
-    return 0;
-  });
-  const scale = useTransform(pairProgress, (p) => {
-    if (!isTransitioning) return 1;
-    const t = computePairTransforms(p, fromTab, toTab);
-    if (tab === fromTab) return t.outgoing.scale;
-    if (tab === toTab) return t.incoming.scale;
-    return 1;
-  });
-  const opacity = useTransform(pairProgress, (p) => {
-    if (!isTransitioning) return tab === toTab ? 1 : 0;
-    const t = computePairTransforms(p, fromTab, toTab);
-    if (tab === fromTab) return t.outgoing.opacity;
-    if (tab === toTab) return t.incoming.opacity;
-    return 0;
-  });
-  return { x, y, scale, opacity };
+  if (!el) return;
+  el.style.transform = formatTransform(t);
+  el.style.opacity = t.opacity.toFixed(4);
+  el.style.zIndex = String(zIndex);
+  el.style.visibility = visible ? 'visible' : 'hidden';
+  el.style.pointerEvents = pointerEvents;
 }
 
 /**
- * Stacked GPU-only page deck performing distinct, slow, elastic Material 3 Expressive
- * choreographies for every transition pair (zero whipping past intermediate tabs,
- * zero padding-top layout reflows, only 1-2 visible layers for minimal RAM/GPU use!).
+ * Flicker-free, zero-state-churn stacked GPU page deck.
+ *
+ * All transitions manipulate element GPU transforms and the dock indicator
+ * inside a SINGLE unified requestAnimationFrame loop anchored to the first
+ * painted frame, using a symmetric easeInOutSine curve (1.15s).
+ * Guarantees strictly monotonic progress, zero sudden jump, zero drift, zero double-flash.
  */
 export function MobilePageDeck({
   activeTab,
@@ -82,76 +63,130 @@ export function MobilePageDeck({
   onPaneScroll,
   renderPane,
 }: MobilePageDeckProps) {
-  const [pair, setPair] = useState<{
-    from: NavTab;
-    to: NavTab;
-    active: boolean;
-    rev: number;
-  }>({
-    from: activeTab,
-    to: activeTab,
-    active: false,
-    rev: 0,
-  });
-
-  const pairProgress = useMotionValue<number>(1);
   const lastTabRef = useRef<NavTab>(activeTab);
-  const controlsRef = useRef<ReturnType<typeof animate> | null>(null);
-  const dockControlsRef = useRef<ReturnType<typeof animate> | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const activePairRef = useRef<{ from: NavTab; to: NavTab } | null>(null);
 
-  // Trigger bespoke slow elastic pair transition whenever activeTab changes
-  useEffect(() => {
+  const stopAnim = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
+  // Set crisp resting styles on first mount only
+  useLayoutEffect(() => {
+    for (const tab of ALL_TABS) {
+      const isCurrent = tab === activeTab;
+      applyDirectStyle(
+        paneRefs.current[tab],
+        { xPct: 0, yPx: 0, scale: 1, opacity: isCurrent ? 1 : 0 },
+        isCurrent ? 10 : 1,
+        isCurrent,
+        isCurrent ? 'auto' : 'none'
+      );
+    }
+    dockProgress.set(TAB_INDEX[activeTab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Run one seamless, ultra-slow, single-clock GPU animation on every tab switch
+  useLayoutEffect(() => {
     const prev = lastTabRef.current;
     if (prev === activeTab) return;
     lastTabRef.current = activeTab;
 
-    controlsRef.current?.stop();
-    dockControlsRef.current?.stop();
+    stopAnim();
 
     const liveSwipe = swipeStateRef.current;
-    const startP =
+    const isContinuingSwipe = Boolean(
       liveSwipe && liveSwipe.fromTab === prev && liveSwipe.toTab === activeTab
-        ? Math.max(0, Math.min(0.95, liveSwipe.progress))
-        : 0;
+    );
+    const startP = isContinuingSwipe
+      ? Math.max(0, Math.min(0.95, liveSwipe!.progress))
+      : 0;
     swipeStateRef.current = null;
+    activePairRef.current = { from: prev, to: activeTab };
 
-    pairProgress.set(startP);
-    setPair((cur) => ({
-      from: prev,
-      to: activeTab,
-      active: true,
-      rev: cur.rev + 1,
-    }));
-
+    const fromEl = paneRefs.current[prev];
+    const toEl = paneRefs.current[activeTab];
+    const startDockIdx = dockProgress.get();
     const targetDockIdx = TAB_INDEX[activeTab];
-    dockControlsRef.current = animate(dockProgress, targetDockIdx, M3_SPRING_ELASTIC_PAGE);
 
-    controlsRef.current = animate(pairProgress, 1, {
-      ...M3_SPRING_ELASTIC_PAGE,
-      onComplete: () => {
-        setPair((cur) => (cur.to === activeTab ? { ...cur, from: activeTab, active: false } : cur));
-      },
-    });
+    // Immediately hide any unrelated idle panes so GPU only composites 2 layers
+    for (const tab of ALL_TABS) {
+      if (tab !== prev && tab !== activeTab) {
+        applyDirectStyle(
+          paneRefs.current[tab],
+          { xPct: 0, yPx: 0, scale: 1, opacity: 0 },
+          1,
+          false,
+          'none'
+        );
+      }
+    }
 
-    return () => {
-      controlsRef.current?.stop();
-      dockControlsRef.current?.stop();
+    // Apply exact starting frame synchronously before browser paints (ZERO flash!)
+    const initial = computePairTransforms(startP, prev, activeTab);
+    applyDirectStyle(fromEl, initial.outgoing, 10, true, 'none');
+    applyDirectStyle(toEl, initial.incoming, 20, true, 'auto');
+
+    const durationMs =
+      (isContinuingSwipe
+        ? Math.max(0.45, (1 - startP) * M3_SPRING_SWIPE_SETTLE.duration)
+        : PAGE_TRANSITION_DURATION_S) * 1000;
+
+    let firstFrameTs: number | null = null;
+    const tick = (now: number) => {
+      // Anchor t=0 on the FIRST actual animation frame so a heavy React commit
+      // never causes the animation to skip forward in a sudden jump.
+      if (firstFrameTs === null) {
+        firstFrameTs = now;
+      }
+      const raw = Math.min(1, Math.max(0, (now - firstFrameTs) / durationMs));
+      const eased = easeInOutSine(raw);
+      const p = startP + (1 - startP) * eased;
+
+      const step = computePairTransforms(p, prev, activeTab);
+      applyDirectStyle(fromEl, step.outgoing, 10, true, 'none');
+      applyDirectStyle(toEl, step.incoming, 20, true, 'auto');
+      dockProgress.set(startDockIdx + (targetDockIdx - startDockIdx) * eased);
+
+      if (raw < 1) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+        if (
+          activePairRef.current?.from === prev &&
+          activePairRef.current?.to === activeTab
+        ) {
+          applyDirectStyle(
+            fromEl,
+            { xPct: 0, yPx: 0, scale: 1, opacity: 0 },
+            1,
+            false,
+            'none'
+          );
+          applyDirectStyle(
+            toEl,
+            { xPct: 0, yPx: 0, scale: 1, opacity: 1 },
+            10,
+            true,
+            'auto'
+          );
+          dockProgress.set(targetDockIdx);
+          activePairRef.current = null;
+        }
+      }
     };
-  }, [activeTab, dockProgress, pairProgress, swipeStateRef]);
 
-  const homeMotion = useLayerMotion('home', pairProgress, pair.from, pair.to, pair.active);
-  const libMotion = useLayerMotion('library', pairProgress, pair.from, pair.to, pair.active);
-  const plMotion = useLayerMotion('playlists', pairProgress, pair.from, pair.to, pair.active);
-  const setMotion = useLayerMotion('settings', pairProgress, pair.from, pair.to, pair.active);
+    rafRef.current = requestAnimationFrame(tick);
+  }, [activeTab, dockProgress, paneRefs, swipeStateRef]);
 
-  const motions: Record<NavTab, typeof homeMotion> = {
-    home: homeMotion,
-    library: libMotion,
-    playlists: plMotion,
-    settings: setMotion,
-  };
+  // Clean up rAF only on unmount (never mid-transition!)
+  useEffect(() => stopAnim, []);
 
-  // Expose live pair progress to parent for smooth 1:1 finger swipe
+  // Expose live direct-DOM swipe bridge for 1:1 horizontal finger drags
   useEffect(() => {
     const win = window as Window & {
       __tucanaDeckBridge?: {
@@ -162,37 +197,87 @@ export function MobilePageDeck({
     };
     win.__tucanaDeckBridge = {
       startSwipe: (from, to) => {
-        controlsRef.current?.stop();
-        dockControlsRef.current?.stop();
-        pairProgress.set(0);
-        setPair((cur) => ({ from, to, active: true, rev: cur.rev + 1 }));
+        stopAnim();
+        activePairRef.current = { from, to };
+        for (const tab of ALL_TABS) {
+          if (tab !== from && tab !== to) {
+            applyDirectStyle(
+              paneRefs.current[tab],
+              { xPct: 0, yPx: 0, scale: 1, opacity: 0 },
+              1,
+              false,
+              'none'
+            );
+          }
+        }
+        const start = computePairTransforms(0, from, to);
+        applyDirectStyle(paneRefs.current[from], start.outgoing, 10, true, 'none');
+        applyDirectStyle(paneRefs.current[to], start.incoming, 20, true, 'none');
       },
       moveSwipe: (from, to, p) => {
-        pairProgress.set(p);
+        const clampedP = Math.max(0, Math.min(1, p));
+        const step = computePairTransforms(clampedP, from, to);
+        applyDirectStyle(paneRefs.current[from], step.outgoing, 10, true, 'none');
+        applyDirectStyle(paneRefs.current[to], step.incoming, 20, true, 'none');
         const fi = TAB_INDEX[from];
         const ti = TAB_INDEX[to];
-        dockProgress.set(fi + (ti - fi) * p);
+        dockProgress.set(fi + (ti - fi) * clampedP);
       },
       cancelSwipe: () => {
-        controlsRef.current?.stop();
-        controlsRef.current = animate(pairProgress, 0, {
-          ...M3_SPRING_ELASTIC_PAGE,
-          onComplete: () => {
-            setPair((cur) => ({ ...cur, to: cur.from, active: false }));
-          },
-        });
-        dockControlsRef.current?.stop();
-        dockControlsRef.current = animate(
-          dockProgress,
-          TAB_INDEX[lastTabRef.current],
-          M3_SPRING_ELASTIC_PAGE
-        );
+        const pair = activePairRef.current;
+        if (!pair) return;
+        const { from, to } = pair;
+        const fromEl = paneRefs.current[from];
+        const toEl = paneRefs.current[to];
+        const startOpacity = parseFloat(toEl?.style.opacity || '0') || 0;
+        const startP = Math.max(0, Math.min(1, startOpacity));
+        const startDockIdx = dockProgress.get();
+        const targetDockIdx = TAB_INDEX[from];
+
+        stopAnim();
+
+        const durationMs = Math.max(0.3, startP * M3_SPRING_SWIPE_SETTLE.duration) * 1000;
+        let firstFrameTs: number | null = null;
+        const tick = (now: number) => {
+          if (firstFrameTs === null) firstFrameTs = now;
+          const raw = Math.min(1, Math.max(0, (now - firstFrameTs) / durationMs));
+          const eased = easeInOutSine(raw);
+          const p = startP * (1 - eased);
+
+          const step = computePairTransforms(p, from, to);
+          applyDirectStyle(fromEl, step.outgoing, 10, true, 'none');
+          applyDirectStyle(toEl, step.incoming, 20, true, 'none');
+          dockProgress.set(startDockIdx + (targetDockIdx - startDockIdx) * eased);
+
+          if (raw < 1) {
+            rafRef.current = requestAnimationFrame(tick);
+          } else {
+            rafRef.current = null;
+            applyDirectStyle(
+              toEl,
+              { xPct: 0, yPx: 0, scale: 1, opacity: 0 },
+              1,
+              false,
+              'none'
+            );
+            applyDirectStyle(
+              fromEl,
+              { xPct: 0, yPx: 0, scale: 1, opacity: 1 },
+              10,
+              true,
+              'auto'
+            );
+            dockProgress.set(targetDockIdx);
+            activePairRef.current = null;
+          }
+        };
+        rafRef.current = requestAnimationFrame(tick);
       },
     };
     return () => {
       delete win.__tucanaDeckBridge;
     };
-  }, [dockProgress, pairProgress]);
+  }, [dockProgress, paneRefs]);
 
   return (
     <div
@@ -201,19 +286,14 @@ export function MobilePageDeck({
     >
       {ALL_TABS.map((tab) => {
         const isCurrent = tab === activeTab;
-        const isParticipating = pair.active
-          ? tab === pair.from || tab === pair.to
-          : isCurrent;
-        const isIncoming = pair.active && tab === pair.to;
-        const motionStyle = motions[tab];
-        // CONSTANT per-pane padding-top — eliminates the layout reflow saccade on Settings switches!
+        // CONSTANT per-pane padding-top — zero layout reflow on any tab switch
         const topPadClass =
           tab !== 'settings' && showHeroPlayer
             ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
             : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]';
 
         return (
-          <motion.div
+          <div
             key={tab}
             ref={(el) => {
               paneRefs.current[tab] = el;
@@ -221,19 +301,10 @@ export function MobilePageDeck({
             onScroll={(e) => onPaneScroll(tab, e.currentTarget.scrollTop)}
             data-testid={`mobile-pane-${tab}`}
             aria-hidden={!isCurrent}
-            style={{
-              x: motionStyle.x,
-              y: motionStyle.y,
-              scale: motionStyle.scale,
-              opacity: motionStyle.opacity,
-              zIndex: isIncoming ? 20 : isCurrent ? 10 : 5,
-              visibility: isParticipating ? 'visible' : 'hidden',
-              pointerEvents: isCurrent && !pair.active ? 'auto' : isIncoming ? 'auto' : 'none',
-            }}
             className={`absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] ${topPadClass}`}
           >
             {renderPane(tab)}
-          </motion.div>
+          </div>
         );
       })}
     </div>

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computePairTransforms, resolveChoreography } from './pageChoreography';
+import {
+  computePairTransforms,
+  PAGE_TRANSITION_DURATION_S,
+  resolveChoreography,
+} from './pageChoreography';
 
 test('resolveChoreography picks distinct signature transitions for each page pair', () => {
   assert.equal(resolveChoreography('home', 'library'), 'bloom-zoom');
@@ -11,22 +15,25 @@ test('resolveChoreography picks distinct signature transitions for each page pai
   assert.equal(resolveChoreography('home', 'settings'), 'silk-portal');
 });
 
-test('bloom-zoom starts Bibliothèque small and slides Accueil left with elastic overshoot', () => {
+test('page transition duration is calm and balanced', () => {
+  assert.ok(PAGE_TRANSITION_DURATION_S >= 0.65 && PAGE_TRANSITION_DURATION_S <= 0.9);
+});
+
+test('bloom-zoom is strictly monotonic without double-bounce or overshoot snap', () => {
   const start = computePairTransforms(0, 'home', 'library');
   assert.equal(start.outgoing.scale, 1);
   assert.equal(start.outgoing.xPct, 0);
-  assert.equal(start.incoming.scale, 0.72);
+  assert.equal(start.incoming.scale, 0.76);
   assert.equal(start.incoming.opacity, 0);
 
   const mid = computePairTransforms(0.5, 'home', 'library');
   assert.ok(mid.outgoing.xPct < 0);
-  assert.ok(mid.incoming.scale > 0.72 && mid.incoming.scale < 1);
+  assert.ok(mid.incoming.scale > 0.76 && mid.incoming.scale < 1);
 
-  // Overshoot (>1) naturally delivers subtle elastic scale bounce while clamping opacity
-  const overshoot = computePairTransforms(1.06, 'home', 'library');
-  assert.ok(overshoot.incoming.scale > 1);
-  assert.equal(overshoot.incoming.opacity, 1);
-  assert.equal(overshoot.outgoing.opacity, 0);
+  const clamped = computePairTransforms(1.08, 'home', 'library');
+  assert.equal(clamped.incoming.scale, 1);
+  assert.equal(clamped.incoming.opacity, 1);
+  assert.equal(clamped.outgoing.opacity, 0);
 });
 
 test('card-rise elevates Playlists from below when moving forward from Bibliothèque', () => {
