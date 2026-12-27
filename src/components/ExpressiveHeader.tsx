@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Disc3 } from 'lucide-react';
+import { AppLogoMark } from './AppLogoMark';
 import type { AudioMetrics, Track } from '../types/music';
 
 interface ExpressiveHeaderProps {
@@ -128,7 +128,7 @@ export const ExpressiveHeader = memo(function ExpressiveHeader({
           <span
             className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] shrink-0 shadow-xs"
           >
-            <Disc3 className="h-4 w-4 stroke-[1.9]" aria-hidden="true" />
+            <AppLogoMark className="h-[18px] w-[18px]" />
           </span>
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="font-display text-[19px] font-semibold tracking-[-0.03em] text-[var(--text-primary)] leading-none">

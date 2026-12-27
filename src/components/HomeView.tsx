@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -58,9 +58,9 @@ function readCardOrigin(el: HTMLElement, radius: number): CardOriginRect {
 
 /**
  * Ultra-light, OEM-grade Material 3 Expressive Home screen:
- * - Inline expanding Search right on Home (zero redirect to Bibliothèque!)
- * - Every card opens via a sculpted full-screen Container Transform straight out of itself
- * - Zero heavy carousels, zero backdrop blurs, minimal RAM footprint
+ * - Permanently mounted inline search <input> focused SYNCHRONOUSLY on tap so
+ *   Android/iOS virtual keyboards pop up immediately without losing the user gesture!
+ * - Every card opens via a sculpted full-screen Container Transform straight out of itself.
  */
 export const HomeView = memo(function HomeView({
   tracks,
@@ -80,14 +80,29 @@ export const HomeView = memo(function HomeView({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!searchOpen) return;
-    const t = window.setTimeout(() => searchInputRef.current?.focus(), 60);
-    return () => window.clearTimeout(t);
-  }, [searchOpen]);
-
-  useEffect(() => {
     setShowAllMatches(false);
   }, [query]);
+
+  // Synchronous focus right inside the user tap gesture so mobile keyboards open IMMEDIATELY
+  const openSearch = useCallback(() => {
+    const input = searchInputRef.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      try {
+        input.click();
+      } catch {
+        // Ignore synthetic click blocks
+      }
+    }
+    setSearchOpen(true);
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    searchInputRef.current?.blur();
+    setSearchOpen(false);
+    setQuery('');
+    setShowAllMatches(false);
+  }, []);
 
   const spotlightCards = useMemo(
     () => selectHomeSpotlightCards(smartPlaylists, tracks, 4),
@@ -138,12 +153,6 @@ export const HomeView = memo(function HomeView({
     : searchResults.tracks.slice(0, MAX_INLINE_TRACK_RESULTS);
   const hiddenMatchCount = Math.max(0, searchResults.tracks.length - displayedTracks.length);
 
-  const closeSearch = () => {
-    setSearchOpen(false);
-    setQuery('');
-    setShowAllMatches(false);
-  };
-
   const handleShortcutClick = (cat: ExtraHomeCategoryCard, el: HTMLElement) => {
     const origin = readCardOrigin(el, 22);
     if (cat.kind === 'playlist') {
@@ -158,126 +167,151 @@ export const HomeView = memo(function HomeView({
       data-testid="home-overview"
       className="flex flex-col gap-5 md:gap-8 select-none"
     >
-      {/* Top bar morphing seamlessly between calm header and inline M3 Expressive Search pill */}
-      <AnimatePresence mode="wait" initial={false}>
-        {searchOpen ? (
-          <motion.div
-            key="home-search-bar"
-            data-testid="home-inline-search"
-            data-no-tab-swipe="true"
-            initial={{ opacity: 0, scale: 0.96, y: -6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -6 }}
-            transition={M3_SPRING_PANE_ZOOM}
-            className="flex flex-col gap-3"
+      {/* Persistent top bar: real <input> stays mounted so synchronous focus opens mobile keyboard instantly */}
+      <div className="relative min-h-[52px]" data-no-tab-swipe={searchOpen ? 'true' : undefined}>
+        {/* Layer A: Default header */}
+        <motion.div
+          initial={false}
+          animate={{
+            opacity: searchOpen ? 0 : 1,
+            scale: searchOpen ? 0.96 : 1,
+            y: searchOpen ? -4 : 0,
+          }}
+          transition={M3_SPRING_PANE_ZOOM}
+          style={{ pointerEvents: searchOpen ? 'none' : 'auto' }}
+          aria-hidden={searchOpen}
+          className="flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <h1 className="font-display text-[26px] md:text-[32px] font-semibold tracking-[-0.032em] text-[var(--text-primary)] leading-tight truncate">
+              Pour toi
+            </h1>
+            <p className="text-[12.5px] md:text-[13px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+              {tracks.length} titre{tracks.length > 1 ? 's' : ''} · hors ligne
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.88 }}
+              transition={M3_SPRING_BOUNCY}
+              onClick={openSearch}
+              aria-label="Rechercher sur l’accueil"
+              data-testid="home-search-btn"
+              className="inline-flex items-center justify-center h-11 w-11 md:w-auto md:px-4 gap-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] whitespace-nowrap"
+            >
+              <Search className="h-[18px] w-[18px] stroke-[1.9]" aria-hidden="true" />
+              <span className="hidden md:inline text-[13px] font-medium">Rechercher</span>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.9 }}
+              transition={M3_SPRING_BOUNCY}
+              onClick={onShuffleAll}
+              disabled={tracks.length === 0}
+              data-testid="home-shuffle-btn"
+              className="inline-flex items-center justify-center h-11 px-4 gap-2 rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] text-[13px] font-medium hover:opacity-92 disabled:opacity-45 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] whitespace-nowrap shrink-0"
+            >
+              <Shuffle className="h-[15px] w-[15px] stroke-[2.1]" aria-hidden="true" />
+              <span>Aléatoire</span>
+            </motion.button>
+          </div>
+        </motion.div>
+
+        {/* Layer B: Always-mounted search input bar layered over header (focusable synchronously!) */}
+        <motion.div
+          data-testid="home-inline-search"
+          data-open={searchOpen ? 'true' : 'false'}
+          initial={false}
+          animate={{
+            opacity: searchOpen ? 1 : 0,
+            scale: searchOpen ? 1 : 0.96,
+          }}
+          transition={M3_SPRING_PANE_ZOOM}
+          style={{ pointerEvents: searchOpen ? 'auto' : 'none' }}
+          className="absolute inset-x-0 top-0 flex items-center gap-2 z-10 origin-right"
+        >
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.88 }}
+            transition={M3_SPRING_BOUNCY}
+            onClick={closeSearch}
+            tabIndex={searchOpen ? 0 : -1}
+            aria-label="Fermer la recherche"
+            data-testid="home-search-close"
+            className="h-11 w-11 shrink-0 rounded-full flex items-center justify-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
           >
-            <div className="flex items-center gap-2">
-              <motion.button
+            <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+          </motion.button>
+
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              inputMode="search"
+              tabIndex={searchOpen ? 0 : -1}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') closeSearch();
+              }}
+              placeholder="Titre, artiste, album ou playlist…"
+              aria-label="Rechercher sur l’accueil"
+              data-testid="home-search-input"
+              className="w-full h-11 pl-10 pr-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--border-strong)] select-text"
+            />
+            {query && (
+              <button
                 type="button"
-                whileTap={{ scale: 0.88 }}
-                transition={M3_SPRING_BOUNCY}
-                onClick={closeSearch}
-                aria-label="Fermer la recherche"
-                data-testid="home-search-close"
-                className="h-11 w-11 shrink-0 rounded-full flex items-center justify-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                onClick={() => {
+                  setQuery('');
+                  searchInputRef.current?.focus({ preventScroll: true });
+                }}
+                aria-label="Effacer la recherche"
+                className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
               >
-                <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
-              </motion.button>
-
-              <div className="relative flex-1 min-w-0">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]"
-                  aria-hidden="true"
-                />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') closeSearch();
-                  }}
-                  placeholder="Titre, artiste, album ou playlist…"
-                  aria-label="Rechercher sur l’accueil"
-                  data-testid="home-search-input"
-                  className="w-full h-11 pl-10 pr-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--border-strong)]"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery('');
-                      searchInputRef.current?.focus();
-                    }}
-                    aria-label="Effacer la recherche"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!query.trim() && quickChips.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                {quickChips.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setQuery(chip)}
-                    className="shrink-0 h-8 px-3.5 rounded-full text-[12px] font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] active:scale-95 transition-transform cursor-pointer whitespace-nowrap"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             )}
-          </motion.div>
-        ) : (
+          </div>
+        </motion.div>
+      </div>
+
+      {/* Quick filter chips when search is open and query empty */}
+      <AnimatePresence initial={false}>
+        {searchOpen && !query.trim() && quickChips.length > 0 && (
           <motion.div
-            key="home-default-header"
-            initial={{ opacity: 0, scale: 0.98, y: 4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 4 }}
+            key="home-search-chips"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
             transition={M3_SPRING_PANE_ZOOM}
-            className="flex items-center justify-between gap-3"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar -mt-2"
+            data-no-tab-swipe="true"
           >
-            <div className="min-w-0">
-              <h1 className="font-display text-[26px] md:text-[32px] font-semibold tracking-[-0.032em] text-[var(--text-primary)] leading-tight truncate">
-                Pour toi
-              </h1>
-              <p className="text-[12.5px] md:text-[13px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-                {tracks.length} titre{tracks.length > 1 ? 's' : ''} · hors ligne
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <motion.button
+            {quickChips.map((chip) => (
+              <button
+                key={chip}
                 type="button"
-                whileTap={{ scale: 0.88 }}
-                transition={M3_SPRING_BOUNCY}
-                onClick={() => setSearchOpen(true)}
-                aria-label="Rechercher sur l’accueil"
-                data-testid="home-search-btn"
-                className="inline-flex items-center justify-center h-11 w-11 md:w-auto md:px-4 gap-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] whitespace-nowrap"
+                onClick={() => {
+                  setQuery(chip);
+                  searchInputRef.current?.focus({ preventScroll: true });
+                }}
+                className="shrink-0 h-8 px-3.5 rounded-full text-[12px] font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] active:scale-95 transition-transform cursor-pointer whitespace-nowrap"
               >
-                <Search className="h-[18px] w-[18px] stroke-[1.9]" aria-hidden="true" />
-                <span className="hidden md:inline text-[13px] font-medium">Rechercher</span>
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.9 }}
-                transition={M3_SPRING_BOUNCY}
-                onClick={onShuffleAll}
-                disabled={tracks.length === 0}
-                data-testid="home-shuffle-btn"
-                className="inline-flex items-center justify-center h-11 px-4 gap-2 rounded-full bg-[var(--ink-control)] text-[var(--ink-control-text)] text-[13px] font-medium hover:opacity-92 disabled:opacity-45 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-strong)] whitespace-nowrap shrink-0"
-              >
-                <Shuffle className="h-[15px] w-[15px] stroke-[2.1]" aria-hidden="true" />
-                <span>Aléatoire</span>
-              </motion.button>
-            </div>
+                {chip}
+              </button>
+            ))}
           </motion.div>
         )}
       </AnimatePresence>
@@ -301,7 +335,10 @@ export const HomeView = memo(function HomeView({
                 </p>
                 <button
                   type="button"
-                  onClick={() => setQuery('')}
+                  onClick={() => {
+                    setQuery('');
+                    searchInputRef.current?.focus({ preventScroll: true });
+                  }}
                   className="mt-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
                 >
                   Réinitialiser la recherche

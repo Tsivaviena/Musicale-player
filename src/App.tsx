@@ -2,13 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
   MotionConfig,
-  animate,
   motion,
   useMotionValue,
-  useTransform,
 } from 'framer-motion';
 import {
-  Disc3,
   Home,
   Library,
   ListMusic,
@@ -46,11 +43,10 @@ import {
   type PlayerSurface,
 } from './utils/dockMotion';
 import {
-  computeExpressivePageMotion,
   shouldShowHeroPopup,
   type CardOriginRect,
 } from './utils/cardExpand';
-import { M3_SPRING_PANE_ZOOM, M3_SPRING_TAB_JOURNEY } from './utils/m3Motion';
+import { M3_SPRING_ELASTIC_PAGE } from './utils/pageChoreography';
 import {
   isNativeAndroidMediaAvailable,
   notifyNativePlaybackState,
@@ -79,6 +75,7 @@ import {
   saveSettings,
   saveTrackMeta,
 } from './utils/storage';
+import { AppLogoMark } from './components/AppLogoMark';
 import { DynamicIsland } from './components/DynamicIsland';
 import { ExpandingCardSheet, type ExpandedHomeCard } from './components/ExpandingCardSheet';
 import { ExpressiveHeader } from './components/ExpressiveHeader';
@@ -86,6 +83,7 @@ import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
 import { MobileFloatingDock } from './components/MobileFloatingDock';
+import { MobilePageDeck } from './components/MobilePageDeck';
 import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { PlaylistModal } from './components/PlaylistModal';
 import { PlaylistsView } from './components/PlaylistsView';
@@ -127,9 +125,9 @@ interface TucanaWindow extends Window {
 }
 
 const VIEW_VARIANTS = {
-  enter: (dir: number) => ({ opacity: 0, x: dir * 28, scale: 0.94, y: 12 }),
+  enter: (dir: number) => ({ opacity: 0, x: dir * 32, scale: 0.91, y: 16 }),
   center: { opacity: 1, x: 0, scale: 1, y: 0 },
-  exit: (dir: number) => ({ opacity: 0, x: dir * -22, scale: 0.94, y: 8 }),
+  exit: (dir: number) => ({ opacity: 0, x: dir * -24, scale: 0.92, y: 8 }),
 };
 
 export default function App() {
@@ -210,26 +208,20 @@ export default function App() {
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : true
   );
   const tabProgress = useMotionValue<number>(0);
-  const tabRibbonX = useTransform(tabProgress, (p) => `-${Math.max(-0.22, Math.min(3.22, p)) * 25}%`);
-  const pane0Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).scale);
-  const pane0Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).opacity);
-  const pane0Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 0).y);
-  const pane1Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).scale);
-  const pane1Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).opacity);
-  const pane1Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 1).y);
-  const pane2Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).scale);
-  const pane2Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).opacity);
-  const pane2Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 2).y);
-  const pane3Scale = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).scale);
-  const pane3Opacity = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).opacity);
-  const pane3Y = useTransform(tabProgress, (p) => computeExpressivePageMotion(p, 3).y);
-  const isSwipingTabsRef = useRef(false);
+  const swipeStateRef = useRef<{
+    active: boolean;
+    fromTab: NavTab;
+    toTab: NavTab;
+    progress: number;
+  } | null>(null);
   const tabSwipeRef = useRef<{
     active: boolean;
     locked: 'undecided' | 'horizontal' | 'vertical';
     startX: number;
     startY: number;
-    startP: number;
+    fromTab: NavTab;
+    toTab: NavTab | null;
+    progress: number;
     samples: Array<{ p: number; t: number }>;
   } | null>(null);
 
@@ -290,15 +282,7 @@ export default function App() {
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Animate continuous tabProgress ribbon + liquid dock droplet whenever activeTab changes programmatically
-  useEffect(() => {
-    if (isSwipingTabsRef.current) return;
-    const targetIdx = NAV_ORDER[activeTab];
-    const dist = Math.abs(targetIdx - tabProgress.get());
-    const spring = dist >= 1.4 ? M3_SPRING_TAB_JOURNEY : M3_SPRING_PANE_ZOOM;
-    const controls = animate(tabProgress, targetIdx, spring);
-    return () => controls.stop();
-  }, [activeTab, tabProgress]);
+  // MobilePageDeck now orchestrates both tabProgress and per-pair slow elastic choreography.
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1435,7 +1419,16 @@ export default function App() {
     [activeTab, switchTab]
   );
 
-  // Continuous 1:1 horizontal swipe across all 4 mobile panes (syncs dock droplet in real time!)
+  // Continuous 1:1 horizontal swipe across adjacent pages driving the bespoke elastic deck bridge
+  const getDeckBridge = () =>
+    (window as Window & {
+      __tucanaDeckBridge?: {
+        startSwipe: (from: NavTab, to: NavTab) => void;
+        moveSwipe: (from: NavTab, to: NavTab, p: number) => void;
+        cancelSwipe: () => void;
+      };
+    }).__tucanaDeckBridge;
+
   const handleMainTouchStart = useCallback(
     (e: React.TouchEvent<HTMLElement>) => {
       if (!isMobile || playerOpen || expandedCard || playlistModalOpen || e.touches.length !== 1) return;
@@ -1446,18 +1439,18 @@ export default function App() {
         return;
       }
       const touch = e.touches[0];
-      tabProgress.stop();
-      const startP = tabProgress.get();
       tabSwipeRef.current = {
         active: true,
         locked: 'undecided',
         startX: touch.clientX,
         startY: touch.clientY,
-        startP,
-        samples: [{ p: startP, t: performance.now() }],
+        fromTab: activeTab,
+        toTab: null,
+        progress: 0,
+        samples: [{ p: 0, t: performance.now() }],
       };
     },
-    [isMobile, playerOpen, expandedCard, playlistModalOpen, tabProgress]
+    [isMobile, playerOpen, expandedCard, playlistModalOpen, activeTab]
   );
 
   const handleMainTouchMove = useCallback(
@@ -1469,10 +1462,21 @@ export default function App() {
       const dy = touch.clientY - st.startY;
 
       if (st.locked === 'undecided') {
-        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-        if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        if (Math.abs(dx) < 9 && Math.abs(dy) < 9) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.18) {
+          const fromIdx = NAV_ORDER[st.fromTab];
+          const nextIdx = dx < 0 ? fromIdx + 1 : fromIdx - 1;
+          const nextTab = NAV_TAB_BY_INDEX[nextIdx] ?? null;
+          if (!nextTab) {
+            st.active = false;
+            return;
+          }
           st.locked = 'horizontal';
-          isSwipingTabsRef.current = true;
+          st.toTab = nextTab;
+          st.startX = touch.clientX;
+          st.progress = 0;
+          st.samples = [{ p: 0, t: performance.now() }];
+          getDeckBridge()?.startSwipe(st.fromTab, nextTab);
         } else {
           st.locked = 'vertical';
           st.active = false;
@@ -1480,31 +1484,30 @@ export default function App() {
         }
       }
 
-      if (st.locked !== 'horizontal') return;
-      const width = Math.max(320, window.innerWidth);
-      const rawP = st.startP - dx / width;
-      let nextP = rawP;
-      if (rawP < 0) nextP = rawP * 0.24;
-      else if (rawP > 3) nextP = 3 + (rawP - 3) * 0.24;
-      tabProgress.set(nextP);
+      if (st.locked !== 'horizontal' || !st.toTab) return;
+      const width = Math.max(300, window.innerWidth);
+      const fromIdx = NAV_ORDER[st.fromTab];
+      const toIdx = NAV_ORDER[st.toTab];
+      const dir = toIdx > fromIdx ? -1 : 1;
+      const rawP = ((touch.clientX - st.startX) * dir) / width;
+      const nextP = Math.max(0, Math.min(1.04, rawP));
+      st.progress = nextP;
+      getDeckBridge()?.moveSwipe(st.fromTab, st.toTab, nextP);
 
       const now = performance.now();
       st.samples.push({ p: nextP, t: now });
       if (st.samples.length > 8) st.samples.shift();
     },
-    [tabProgress]
+    []
   );
 
   const handleMainTouchEnd = useCallback(() => {
     const st = tabSwipeRef.current;
     if (!st?.active) return;
-    const wasHorizontal = st.locked === 'horizontal';
+    const wasHorizontal = st.locked === 'horizontal' && Boolean(st.toTab);
     tabSwipeRef.current = null;
-    isSwipingTabsRef.current = false;
+    if (!wasHorizontal || !st.toTab) return;
 
-    if (!wasHorizontal) return;
-
-    const currentP = tabProgress.get();
     let velocity = 0;
     if (st.samples.length >= 2) {
       const last = st.samples[st.samples.length - 1];
@@ -1513,21 +1516,19 @@ export default function App() {
       if (dt > 0.008) velocity = (last.p - anchor.p) / dt;
     }
 
-    let targetIdx = Math.round(currentP);
-    if (velocity > 0.75) targetIdx = Math.min(3, Math.floor(currentP) + 1);
-    else if (velocity < -0.75) targetIdx = Math.max(0, Math.ceil(currentP) - 1);
-    targetIdx = Math.max(0, Math.min(3, targetIdx));
-
-    animate(tabProgress, targetIdx, {
-      ...M3_SPRING_PANE_ZOOM,
-      velocity,
-    });
-
-    const nextTab = NAV_TAB_BY_INDEX[targetIdx];
-    if (nextTab && nextTab !== activeTab) {
-      switchTab(nextTab);
+    const shouldCommit = st.progress > 0.24 || velocity > 0.55;
+    if (shouldCommit) {
+      swipeStateRef.current = {
+        active: true,
+        fromTab: st.fromTab,
+        toTab: st.toTab,
+        progress: st.progress,
+      };
+      switchTab(st.toTab);
+    } else {
+      getDeckBridge()?.cancelSwipe();
     }
-  }, [activeTab, switchTab, tabProgress]);
+  }, [switchTab]);
 
   const progressRatio =
     currentTrack && currentTrack.duration > 0
@@ -1572,7 +1573,9 @@ export default function App() {
         {/* Desktop sleek left rail */}
         <aside className="hidden md:flex flex-col w-60 shrink-0 sticky top-0 h-screen px-4 py-7 border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] pb-24">
           <div className="flex items-center gap-2.5 px-3 mb-9">
-            <Disc3 className="h-5 w-5 text-[var(--text-primary)] stroke-[1.7]" aria-hidden="true" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ink-control)] text-[var(--ink-control-text)] shrink-0 shadow-xs">
+              <AppLogoMark className="h-[18px] w-[18px]" />
+            </span>
             <span className="font-display text-[18px] font-semibold tracking-[-0.03em] whitespace-nowrap">
               Musical
             </span>
@@ -1644,134 +1647,67 @@ export default function App() {
             settings.dynamicIslandEnabled && showMiniPlayer && !islandDismissed ? 'md:pt-20' : 'md:pt-10'
           }`}
         >
-          {/* Mobile: continuous 4-pane expressive spatial deck locked to exact viewport height */}
-          <div className="md:hidden relative h-[100dvh] w-full overflow-hidden">
-            <motion.div
-              data-testid="mobile-tab-pager"
-              style={{ x: tabRibbonX }}
-              className="flex w-[400%] h-full will-change-transform"
-            >
-              <motion.div
-                style={{
-                  scale: pane0Scale,
-                  opacity: pane0Opacity,
-                  y: pane0Y,
-                }}
-                ref={(el) => {
-                  paneRefs.current.home = el;
-                }}
-                onScroll={(e) => handlePaneScroll('home', e.currentTarget.scrollTop)}
-                data-testid="mobile-pane-home"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] transition-[padding-top] duration-200 ${
-                  activeTab !== 'home' ? 'pointer-events-none' : ''
-                } ${
-                  heroVisibleOnActiveTab
-                    ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
-                    : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]'
-                }`}
-                aria-hidden={activeTab !== 'home'}
-              >
-                <HomeView
-                  tracks={tracks}
-                  currentTrackId={currentTrackId}
-                  playlists={allPlaylists}
-                  smartPlaylists={smartPlaylists}
-                  onPlayTrack={handlePlayTrack}
-                  onToggleFavorite={handleToggleFavorite}
-                  onShuffleAll={handleShuffleFromHome}
-                  onOpenPlaylist={handleOpenPlaylist}
-                  onOpenLibrary={handleOpenLibrary}
-                  onOpenPlaylistsTab={handleOpenPlaylistsTab}
-                />
-              </motion.div>
-
-              <motion.div
-                style={{
-                  scale: pane1Scale,
-                  opacity: pane1Opacity,
-                  y: pane1Y,
-                }}
-                ref={(el) => {
-                  paneRefs.current.library = el;
-                }}
-                onScroll={(e) => handlePaneScroll('library', e.currentTarget.scrollTop)}
-                data-testid="mobile-pane-library"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] transition-[padding-top] duration-200 ${
-                  activeTab !== 'library' ? 'pointer-events-none' : ''
-                } ${
-                  heroVisibleOnActiveTab
-                    ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
-                    : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]'
-                }`}
-                aria-hidden={activeTab !== 'library'}
-              >
-                <LibraryView
-                  tracks={tracks}
-                  currentTrack={currentTrack}
-                  isPlaying={isPlaying}
-                  metrics={metrics}
-                  customPlaylists={customPlaylists}
-                  scanStatus={scanStatus}
-                  isNativeAndroid={isNativeAndroid}
-                  initialQuery={libraryInitialQuery}
-                  onPlayTrack={handlePlayTrack}
-                  onTogglePlay={handleTogglePlay}
-                  onToggleFavorite={handleToggleFavorite}
-                  onAddTrackToPlaylist={handleAddTrackToPlaylist}
-                  onImportAudio={triggerAudioImport}
-                  onRescanDevice={(req) => void handleRescanDevice(req)}
-                />
-              </motion.div>
-
-              <motion.div
-                style={{
-                  scale: pane2Scale,
-                  opacity: pane2Opacity,
-                  y: pane2Y,
-                }}
-                ref={(el) => {
-                  paneRefs.current.playlists = el;
-                }}
-                onScroll={(e) => handlePaneScroll('playlists', e.currentTarget.scrollTop)}
-                data-testid="mobile-pane-playlists"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] transition-[padding-top] duration-200 ${
-                  activeTab !== 'playlists' ? 'pointer-events-none' : ''
-                } ${
-                  heroVisibleOnActiveTab
-                    ? 'pt-[max(9.9rem,calc(var(--safe-top)+9.3rem))]'
-                    : 'pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))]'
-                }`}
-                aria-hidden={activeTab !== 'playlists'}
-              >
-                <PlaylistsView
-                  tracks={tracks}
-                  smartPlaylists={smartPlaylists}
-                  customPlaylists={customPlaylists}
-                  selectedPlaylist={selectedPlaylist}
-                  onSelectPlaylist={handleSelectPlaylist}
-                  onPlayTrack={handlePlayTrack}
-                  onOpenCreateModal={handleOpenCreateModal}
-                  onDeletePlaylist={handleDeletePlaylist}
-                  onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
-                />
-              </motion.div>
-
-              <motion.div
-                style={{
-                  scale: pane3Scale,
-                  opacity: pane3Opacity,
-                  y: pane3Y,
-                }}
-                ref={(el) => {
-                  paneRefs.current.settings = el;
-                }}
-                onScroll={(e) => handlePaneScroll('settings', e.currentTarget.scrollTop)}
-                data-testid="mobile-pane-settings"
-                className={`w-1/4 h-full shrink-0 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--bg-canvas)] px-4 sm:px-6 pt-[max(4.3rem,calc(var(--safe-top)+3.75rem))] pb-[max(6.2rem,calc(var(--safe-bottom)+5.6rem))] origin-center will-change-transform [contain:layout_style_paint] ${
-                  activeTab !== 'settings' ? 'pointer-events-none' : ''
-                }`}
-                aria-hidden={activeTab !== 'settings'}
-              >
+          {/* Mobile: stacked GPU-only deck with distinct slow elastic choreographies per transition pair */}
+          <MobilePageDeck
+            activeTab={activeTab}
+            dockProgress={tabProgress}
+            swipeStateRef={swipeStateRef}
+            showHeroPlayer={showHeroPlayer}
+            paneRefs={paneRefs}
+            onPaneScroll={handlePaneScroll}
+            renderPane={(tab) => {
+              if (tab === 'home') {
+                return (
+                  <HomeView
+                    tracks={tracks}
+                    currentTrackId={currentTrackId}
+                    playlists={allPlaylists}
+                    smartPlaylists={smartPlaylists}
+                    onPlayTrack={handlePlayTrack}
+                    onToggleFavorite={handleToggleFavorite}
+                    onShuffleAll={handleShuffleFromHome}
+                    onOpenPlaylist={handleOpenPlaylist}
+                    onOpenLibrary={handleOpenLibrary}
+                    onOpenPlaylistsTab={handleOpenPlaylistsTab}
+                  />
+                );
+              }
+              if (tab === 'library') {
+                return (
+                  <LibraryView
+                    tracks={tracks}
+                    currentTrack={currentTrack}
+                    isPlaying={isPlaying}
+                    metrics={metrics}
+                    customPlaylists={customPlaylists}
+                    scanStatus={scanStatus}
+                    isNativeAndroid={isNativeAndroid}
+                    initialQuery={libraryInitialQuery}
+                    onPlayTrack={handlePlayTrack}
+                    onTogglePlay={handleTogglePlay}
+                    onToggleFavorite={handleToggleFavorite}
+                    onAddTrackToPlaylist={handleAddTrackToPlaylist}
+                    onImportAudio={triggerAudioImport}
+                    onRescanDevice={(req) => void handleRescanDevice(req)}
+                  />
+                );
+              }
+              if (tab === 'playlists') {
+                return (
+                  <PlaylistsView
+                    tracks={tracks}
+                    smartPlaylists={smartPlaylists}
+                    customPlaylists={customPlaylists}
+                    selectedPlaylist={selectedPlaylist}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onPlayTrack={handlePlayTrack}
+                    onOpenCreateModal={handleOpenCreateModal}
+                    onDeletePlaylist={handleDeletePlaylist}
+                    onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+                  />
+                );
+              }
+              return (
                 <SettingsView
                   settings={settings}
                   onUpdate={handleUpdateSettings}
@@ -1779,11 +1715,11 @@ export default function App() {
                   canInstallPwa={Boolean(installPrompt)}
                   onInstallPwa={() => void handleInstallPwa()}
                 />
-              </motion.div>
-            </motion.div>
-          </div>
+              );
+            }}
+          />
 
-          {/* Desktop: spacious single-column container */}
+          {/* Desktop: spacious single-column container with smooth elastic settle */}
           <div className="hidden md:block max-w-5xl mx-auto">
             <AnimatePresence mode="wait" initial={false} custom={navDirection}>
               <motion.div
@@ -1793,10 +1729,11 @@ export default function App() {
                 initial={settings.fluidTransitions ? 'enter' : { opacity: 0 }}
                 animate={settings.fluidTransitions ? 'center' : { opacity: 1 }}
                 exit={settings.fluidTransitions ? 'exit' : { opacity: 0 }}
-                transition={{
-                  duration: settings.fluidTransitions ? 0.34 : 0.08,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
+                transition={
+                  settings.fluidTransitions
+                    ? M3_SPRING_ELASTIC_PAGE
+                    : { duration: 0.08 }
+                }
                 className="will-change-transform"
               >
                 {activeTab === 'home' && (
